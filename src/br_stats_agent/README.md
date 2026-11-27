@@ -1,0 +1,125 @@
+# br_stats_agent
+
+This agent will answer questions about Brazilian official statistics. 
+
+The br_stats_agent module will contain the whole agent. It is built in layers, and each
+layer imports only the layers below it. The data layer is implemented. The
+layers above it are planned.
+
+| Layer | Contents | Status |
+|---|---|---|
+| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (question generator and harness), `mcp_server.py` | `cli.py` implemented, else todo |
+| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | todo |
+| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | todo |
+| Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py` | `bcb/` todo, else implemented |
+
+The rest of this README describes the data layer.
+
+## Data layer
+
+Every request follows the same path. `get_settings` reads the environment. `open_pool`
+opens a Postgres pool. `PostgresResponseCache` wraps that pool. `JsonHttpClient` takes
+the cache and adds timeouts, retries and one cache lookup per request. A client in
+`ibge/` takes the HTTP client and returns typed rows. `cli.py` wires all of this
+together for one query at a time.
+
+    .../br_stats_agent
+    ├── ibge
+    │   ├── __init__.py
+    │   ├── agregados.py
+    │   ├── localidades.py
+    │   ├── sidra.py
+    │   └── README.md
+    ├── __init__.py
+    ├── cache.py
+    ├── cli.py
+    ├── config.py
+    ├── db.py
+    ├── http.py
+    ├── text.py
+    └── README.md
+
+Subfolders:
+- `ibge`: contains one client for each of the three IBGE APIs: SIDRA, Agregados and
+  Localidades. See its README for the details.
+
+Files:
+- `config.py`: keeps every environment-specific value out of the code, such as the
+  database URL, the API hosts and the retry limits, so the same package runs locally
+  and in CI with nothing but environment variables changed.
+- `http.py`: puts all outbound HTTP behind one client, so timeouts, retries,
+  caching and error classification behave the same way for every upstream API. It defines
+  the class `JsonHttpClient`, an async context manager over `httpx.AsyncClient` whose
+  async method `get_json(path, params, use_cache=True)` checks the cache, retries
+  transport errors and HTTP 408, 425, 429 and 5xx with tenacity's exponential backoff
+  and jitter, and returns the decoded JSON, along with the protocol `ResponseCache`,
+  the class `NullCache`, the function `cache_key_for(url)` and the exception classes
+  `ApiError` and `ApiUnavailableError`, which carry the attributes `status_code` and
+  `detail`.
+- `cache.py`: allows persistence of raw API responses in Postgres, so a repeated query costs
+  no request and an evaluation run keeps working while IBGE is down. It defines the class `PostgresResponseCache(pool, ttl_seconds)`,
+  whose async method `get(cache_key)` returns the unexpired JSONB payload from
+  `http_cache` and whose async method `set(cache_key, url, payload)` writes it with an `INSERT ... ON CONFLICT
+  DO UPDATE`.
+- `db.py`: executes the connection pool and the schema, so every component reaches
+  Postgres the same way and a new database is initialized from one idempotent file. It defines the function `open_pool(database_url, *, min_size=1, max_size=8)`,
+  which returns an unopened psycopg `AsyncConnectionPool`, and the async function
+  `apply_schema(database_url)`, which
+  runs `db/schema.sql` over an autocommit connection.
+- `text.py`: defines when two names are equal, so
+  "sao paulo" finds São Paulo regardless of accents, case or spacing. It defines the function `normalize(value)`, which applies Unicode NFKD decomposition, drops
+  the combining marks, collapses whitespace with a regex and casefolds the result.
+- `cli.py`: It is the composition root for manual use, wiring the settings, the cache
+  and the clients together so one query can run against the live APIs from a terminal. It defines `app`, the `typer.Typer` instance installed as the
+  `bsa` command, the command functions `values`, `metadata`, `municipality` and
+  `db_init` (run as `bsa db init`), and the async context manager function
+  `response_cache(settings)`, which yields a `PostgresResponseCache`, or a `NullCache` when the
+  pool cannot connect within two seconds.
+
+## Example Usage
+
+```python
+import asyncio
+
+from br_stats_agent.cache import PostgresResponseCache
+from br_stats_agent.config import get_settings
+from br_stats_agent.db import apply_schema, open_pool
+from br_stats_agent.http import ApiError, ApiUnavailableError, JsonHttpClient
+from br_stats_agent.ibge.sidra import SidraClient, SidraQuery
+
+
+async def main() -> None:
+    settings = get_settings()
+    await apply_schema(settings.database_url)
+
+    async with open_pool(settings.database_url) as pool:
+        await pool.open()
+        cache = PostgresResponseCache(pool, ttl_seconds=settings.cache_ttl_seconds)
+
+        async with JsonHttpClient(
+            settings.sidra_base_url,
+            timeout=settings.http_timeout_seconds,
+            max_attempts=settings.http_max_attempts,
+            user_agent=settings.user_agent,
+            cache=cache,
+        ) as http:
+            query = SidraQuery("4709", "n6", "3509502", ["93"], ["2022"])
+            try:
+                rows = await SidraClient(http).values(query)
+            except ApiUnavailableError:
+                print("IBGE unreachable")
+                return
+            except ApiError as error:
+                print("bad query:", error)
+                return
+
+            row = rows[0]
+            # 1139047 Pessoas None
+            print(row.value, row.unit, row.missing_reason)
+
+
+asyncio.run(main())
+```
+
+The second run of that script makes no request to IBGE. The payload comes from
+`http_cache`.
