@@ -1,0 +1,24 @@
+# Postgres with pgvector.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: bsa
+      POSTGRES_PASSWORD: bsa
+      POSTGRES_DB: bsa
+    ports:
+      # 5433 on the host so a local Postgres on 5432 keeps working.
+      - "5433:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      # Applied once, when the volume is first created. `bsa db init` applies the
+      # same file to an existing database.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bsa -d bsa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db_data:

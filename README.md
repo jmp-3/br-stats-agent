@@ -1,0 +1,115 @@
+# br-stats-agent
+
+Answers questions in Portuguese about Brazilian official statistics (IBGE and
+Banco Central). An answer gives the number, its unit, period and place, the
+source table and a link, or says the data does not exist.
+
+I compute values, differences, rankings and accumulations in code. The model
+does no arithmetic.
+
+## Setup
+
+Needs [uv](https://docs.astral.sh/uv/) and Docker.
+
+```bash
+uv sync --all-groups
+cp .env.example .env
+docker compose up -d        # Postgres with pgvector, host port 5433
+uv run bsa db init          # applies db/schema.sql
+```
+
+## Run
+
+```bash
+# Population of Campinas in the 2022 Census
+uv run bsa values --table 4709 --level n6 --locations 3509502 --variables 93 --periods 2022
+
+# Variables, classifications and territorial levels of a table
+uv run bsa metadata 4709
+
+# A municipality by code, or every match for a name
+uv run bsa municipality 3509502
+uv run bsa municipality "Bom Jesus"
+```
+
+`bsa --help` lists the commands, `bsa values --help` the flags.
+
+## As a library
+
+```python
+import asyncio
+
+from br_stats_agent.http import JsonHttpClient
+from br_stats_agent.ibge.sidra import SidraClient, SidraQuery
+
+
+async def main() -> None:
+    query = SidraQuery(
+        table="4709",  # Census population
+        territorial_level="n6",  # n1=country, n3=state, n6=municipality
+        locations="3509502",  # Campinas, or "all"
+        variables=["93"],  # resident population
+        periods=["2022"],
+    )
+    async with JsonHttpClient("https://apisidra.ibge.gov.br") as http:
+        for row in await SidraClient(http).values(query):
+            print(row.value, row.unit)  # 1139047 Pessoas
+
+
+asyncio.run(main())
+```
+
+`src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
+and classifications.
+
+## Checks
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+The suite needs no network. Tests marked `integration` need Postgres and are
+skipped unless `BSA_DATABASE_URL` is set:
+
+```bash
+export BSA_DATABASE_URL=postgresql://bsa:bsa@localhost:5433/bsa
+uv run pytest
+```
+
+API responses come from fixtures in `tests/fixtures`, recorded from the live
+APIs. To re-record them:
+
+```bash
+uv run python scripts/record_fixtures.py
+```
+
+Published values get revised, so a re-record can change a fixture and fail a
+test.
+
+## Layout
+
+```
+src/br_stats_agent/
+  README.md          the data layer, module by module
+  config.py          settings from the environment and .env
+  http.py            one async JSON client: timeouts, retries, caching
+  cache.py           Postgres-backed cache of raw API responses
+  db.py              connection pool, schema application
+  text.py            name normalization (accents, case, whitespace)
+  cli.py             smoke-test CLI
+  ibge/
+    README.md        the IBGE vocabulary and query shapes
+    sidra.py         /values queries and parsing
+    agregados.py     table metadata
+    localidades.py   states and municipalities
+db/schema.sql        the whole schema, idempotent
+scripts/             fixture recording
+tests/               suite and fixtures
+```
+
+Only the data layer is implemented. `src/br_stats_agent/README.md` lists the planned
+layers above it. Outside the package, the plan adds a `Dockerfile`, `infra/` for the
+Terraform deployment to AWS, and `benchmark/` for the generated questions and the
+evaluation reports.
