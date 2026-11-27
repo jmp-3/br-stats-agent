@@ -1,6 +1,6 @@
 # br_stats_agent
 
-This agent will answer questions about Brazilian official statistics. 
+This agent will answer questions about Brazilian official statistics.
 
 The br_stats_agent module will contain the whole agent. It is built in layers, and each
 layer imports only the layers below it. The data layer is implemented. The
