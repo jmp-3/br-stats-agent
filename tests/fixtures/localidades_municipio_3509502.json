@@ -1,0 +1,40 @@
+{
+  "id": 3509502,
+  "nome": "Campinas",
+  "microrregiao": {
+    "id": 35032,
+    "nome": "Campinas",
+    "mesorregiao": {
+      "id": 3507,
+      "nome": "Campinas",
+      "UF": {
+        "id": 35,
+        "sigla": "SP",
+        "nome": "São Paulo",
+        "regiao": {
+          "id": 3,
+          "sigla": "SE",
+          "nome": "Sudeste"
+        }
+      }
+    }
+  },
+  "regiao-imediata": {
+    "id": 350038,
+    "nome": "Campinas",
+    "regiao-intermediaria": {
+      "id": 3510,
+      "nome": "Campinas",
+      "UF": {
+        "id": 35,
+        "sigla": "SP",
+        "nome": "São Paulo",
+        "regiao": {
+          "id": 3,
+          "sigla": "SE",
+          "nome": "Sudeste"
+        }
+      }
+    }
+  }
+}
