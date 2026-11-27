@@ -1,0 +1,28 @@
+[
+  {
+    "NC": "Nível Territorial (Código)",
+    "NN": "Nível Territorial",
+    "MC": "Unidade de Medida (Código)",
+    "MN": "Unidade de Medida",
+    "V": "Valor",
+    "D1C": "Município (Código)",
+    "D1N": "Município",
+    "D2C": "Variável (Código)",
+    "D2N": "Variável",
+    "D3C": "Ano (Código)",
+    "D3N": "Ano"
+  },
+  {
+    "NC": "6",
+    "NN": "Município",
+    "MC": "45",
+    "MN": "Pessoas",
+    "V": "1139047",
+    "D1C": "3509502",
+    "D1N": "Campinas (SP)",
+    "D2C": "93",
+    "D2N": "População residente",
+    "D3C": "2022",
+    "D3N": "2022"
+  }
+]
