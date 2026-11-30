@@ -30,6 +30,16 @@ uv run bsa metadata 4709
 # A municipality by code, or every match for a name
 uv run bsa municipality 3509502
 uv run bsa municipality "Bom Jesus"
+
+# The dollar rate (SGS series 1, venda) over a range, or its last 5 days
+uv run bsa sgs 1 --start 2024-01-02 --end 2024-01-05
+uv run bsa sgs 1 --last 5
+
+# The Focus IPCA forecasts collected on 14 March 2025, one row per target year
+uv run bsa focus IPCA 2025-03-14
+
+# Load the SIDRA catalogue, the scope tables' metadata and every place into Postgres
+uv run bsa ingest
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
@@ -60,7 +70,8 @@ asyncio.run(main())
 ```
 
 `src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
-and classifications.
+and classifications. `src/br_stats_agent/bcb/README.md` covers SGS windows and Focus
+dates.
 
 ## Checks
 
@@ -98,7 +109,14 @@ src/br_stats_agent/
   cache.py           Postgres-backed cache of raw API responses
   db.py              connection pool, schema application
   text.py            name normalization (accents, case, whitespace)
+  scope.yaml         the tables, series and indicators in version 1 scope
+  scope.py           typed loader for scope.yaml
+  ingest.py          loads the catalogue and places into Postgres
   cli.py             smoke-test CLI
+  bcb/
+    README.md        SGS windows and Focus dates
+    sgs.py           time series by SGS code
+    olinda.py        Focus market expectations
   ibge/
     README.md        the IBGE vocabulary and query shapes
     sidra.py         /values queries and parsing
@@ -109,7 +127,7 @@ scripts/             fixture recording
 tests/               suite and fixtures
 ```
 
-Only the data layer is implemented. `src/br_stats_agent/README.md` lists the planned
+The data layer and the ingestion are implemented. `src/br_stats_agent/README.md` lists the planned
 layers above it. Outside the package, the plan adds a `Dockerfile`, `infra/` for the
 Terraform deployment to AWS, and `benchmark/` for the generated questions and the
 evaluation reports.

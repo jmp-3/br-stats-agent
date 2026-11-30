@@ -3,27 +3,32 @@
 This agent will answer questions about Brazilian official statistics.
 
 The br_stats_agent module will contain the whole agent. It is built in layers, and each
-layer imports only the layers below it. The data layer is implemented. The
-layers above it are planned.
+layer imports only the layers below it. The data layer and `ingest.py` are
+implemented. The rest is planned.
 
 | Layer | Contents | Status |
 |---|---|---|
 | Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (question generator and harness), `mcp_server.py` | `cli.py` implemented, else todo |
 | Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | todo |
-| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | todo |
-| Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py` | `bcb/` todo, else implemented |
+| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | `ingest.py` implemented, else todo |
+| Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
 
-The rest of this README describes the data layer.
+The rest of this README describes the data layer and the ingestion.
 
 ## Data layer
 
 Every request follows the same path. `get_settings` reads the environment. `open_pool`
 opens a Postgres pool. `PostgresResponseCache` wraps that pool. `JsonHttpClient` takes
 the cache and adds timeouts, retries and one cache lookup per request. A client in
-`ibge/` takes the HTTP client and returns typed rows. `cli.py` wires all of this
+`ibge/` or `bcb/` takes the HTTP client and returns typed rows. `cli.py` wires all of this
 together for one query at a time.
 
     .../br_stats_agent
+    ├── bcb
+    │   ├── __init__.py
+    │   ├── olinda.py
+    │   ├── sgs.py
+    │   └── README.md
     ├── ibge
     │   ├── __init__.py
     │   ├── agregados.py
@@ -36,10 +41,15 @@ together for one query at a time.
     ├── config.py
     ├── db.py
     ├── http.py
+    ├── ingest.py
+    ├── scope.py
+    ├── scope.yaml
     ├── text.py
     └── README.md
 
 Subfolders:
+- `bcb`: contains one client for each of the two Banco Central APIs: SGS and Olinda.
+  See its README for the details.
 - `ibge`: contains one client for each of the three IBGE APIs: SIDRA, Agregados and
   Localidades. See its README for the details.
 
@@ -69,12 +79,46 @@ Files:
 - `text.py`: defines when two names are equal, so
   "sao paulo" finds São Paulo regardless of accents, case or spacing. It defines the function `normalize(value)`, which applies Unicode NFKD decomposition, drops
   the combining marks, collapses whitespace with a regex and casefolds the result.
+- `scope.yaml`: lists the statistics in version 1 scope, so ingestion and search read
+  one list instead of hard-coding table ids. It holds the keys `ibge_tables` (id and
+  topic), `sgs_series` (code, topic, title and frequency) and `focus_indicators`
+  (Olinda's indicator names).
+- `scope.py`: turns `scope.yaml` into typed objects and rejects a misspelt key, so a
+  typo fails at load time instead of silently dropping a table. It defines the
+  pydantic models `Scope`, `ScopeTable` and `ScopeSeries`, the method
+  `Scope.table_ids()`, the function `parse_scope(text)` and the cached function
+  `load_scope()`, which reads the file shipped inside the package.
+- `ingest.py`: copies the SIDRA catalogue, the metadata of the scope tables and every
+  place into Postgres, so search and the query validator read them without a request.
+  It defines the async functions `ingest_catalogue(pool, agregados, table_ids)`,
+  `ingest_places(pool, localidades)`, `ambiguous_names(pool)` and
+  `ingest_all(pool, agregados, localidades, scope)`, the frozen dataclasses
+  `IngestReport`, `CatalogueCounts`, `PlaceCounts` and `AmbiguousName`, and the
+  exception class `IngestError`.
 - `cli.py`: It is the composition root for manual use, wiring the settings, the cache
   and the clients together so one query can run against the live APIs from a terminal. It defines `app`, the `typer.Typer` instance installed as the
-  `bsa` command, the command functions `values`, `metadata`, `municipality` and
-  `db_init` (run as `bsa db init`), and the async context manager function
+  `bsa` command, the command functions `values`, `metadata`, `municipality`, `sgs`,
+  `focus`, `ingest` and `db_init` (run as `bsa db init`), and the async context manager function
   `response_cache(settings)`, which yields a `PostgresResponseCache`, or a `NullCache` when the
   pool cannot connect within two seconds.
+
+## Ingestion
+
+`bsa ingest` applies the schema and then runs `ingest_all`. Each step fetches
+everything first and writes it in one transaction. It upserts every row it fetched
+and deletes the rows the API no longer returns. A run on an empty database and a
+rerun on a populated one end in the same state.
+
+| Postgres object | Contents |
+|---|---|
+| `sidra_survey`, `sidra_table` | every survey and table in the Agregados catalogue |
+| `sidra_table_metadata` | levels, periods and the full parsed metadata of the scope tables |
+| `state`, `municipality` | every state, and every municipality with its normalized name |
+| `ambiguous_municipality_name` | a view of the normalized names found in more than one state |
+
+On 27 November 2026 the catalogue held 9,351 tables in 70 surveys. Brazil had 5,571
+municipalities, and 240 normalized names belonged to municipalities in more than
+one state. "bom jesus" is in five: PB, PI, RN, RS and SC.
 
 ## Example Usage
 
