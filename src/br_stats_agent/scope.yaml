@@ -1,0 +1,39 @@
+# The version 1 scope: the IBGE tables, Banco Central series and Focus
+# indicators the assistant answers about.
+
+# SIDRA tables whose full metadata is ingested. Names come from the catalogue.
+ibge_tables:
+  - {id: 4709, topic: population}    # Censo Demográfico 2022
+  - {id: 6579, topic: population}    # Estimativas de População
+  - {id: 1737, topic: inflation}     # IPCA, monthly history
+  - {id: 5932, topic: gdp}           # Contas Nacionais Trimestrais, volume change
+  - {id: 1846, topic: gdp}           # Contas Nacionais Trimestrais, current prices
+  - {id: 5938, topic: gdp}           # PIB dos Municípios
+  - {id: 4099, topic: unemployment}  # PNAD Contínua trimestral
+  - {id: 1612, topic: agriculture}   # Produção Agrícola Municipal, temporary crops
+
+# SGS has no metadata endpoint. Titles are from dadosabertos.bcb.gov.br.
+sgs_series:
+  - code: 1
+    topic: exchange_rate
+    name: Taxa de câmbio - Livre - Dólar americano (venda) - diário
+    frequency: daily
+  - code: 10813
+    topic: exchange_rate
+    name: Taxa de câmbio - Livre - Dólar americano (compra)
+    frequency: daily
+  - code: 432
+    topic: interest_rate
+    name: Taxa de juros - Meta Selic definida pelo Copom
+    frequency: daily
+  - code: 11
+    topic: interest_rate
+    name: Taxa de juros - Selic
+    frequency: daily
+
+# Values of `Indicador` in the Olinda annual expectations.
+focus_indicators:
+  - IPCA
+  - Selic
+  - Câmbio
+  - PIB Total
