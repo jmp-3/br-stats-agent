@@ -6,7 +6,7 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Generic on purpose: the IBGE APIs ask for no contact details, and a repository
+# Generic on purpose: the IBGE and Banco Central APIs ask for no contact details, and a repository
 # URL would put an account name in every outgoing request.
 DEFAULT_USER_AGENT = "br-stats-agent/0.1"
 
@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     sidra_base_url: str = "https://apisidra.ibge.gov.br"
     servicodados_base_url: str = "https://servicodados.ibge.gov.br"
+    bcb_api_base_url: str = "https://api.bcb.gov.br"
+    olinda_base_url: str = "https://olinda.bcb.gov.br"
 
     http_timeout_seconds: float = 30.0
     http_max_attempts: int = 4
