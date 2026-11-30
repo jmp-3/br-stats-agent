@@ -100,3 +100,17 @@ async def test_states_reads_the_region() -> None:
     assert states[0].acronym == "PE"
     assert states[0].region is not None
     assert states[0].region.name == "Nordeste"
+
+
+@respx.mock
+async def test_a_municipality_without_a_microregion_still_has_its_state() -> None:
+    respx.get(f"{SERVICODADOS_BASE_URL}/api/v1/localidades/municipios/5101837").mock(
+        return_value=httpx.Response(200, json=load_fixture("localidades_municipio_5101837.json"))
+    )
+
+    async with JsonHttpClient(SERVICODADOS_BASE_URL) as http:
+        found = await LocalidadesClient(http).municipality(5101837)
+
+    assert found is not None
+    assert found.microregion is None
+    assert found.label() == "Boa Esperança do Norte (MT)"

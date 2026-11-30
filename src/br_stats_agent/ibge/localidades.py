@@ -41,15 +41,34 @@ class _Microregion(_ApiModel):
     mesoregion: _Mesoregion | None = Field(default=None, alias="mesorregiao")
 
 
+class _IntermediateRegion(_ApiModel):
+    state: _StateRef | None = Field(default=None, alias="UF")
+
+
+class _ImmediateRegion(_ApiModel):
+    intermediate_region: _IntermediateRegion | None = Field(
+        default=None, alias="regiao-intermediaria"
+    )
+
+
 class Municipality(_ApiModel):
-    """A municipality. The state arrives nested; `state` flattens it."""
+    """A municipality. The state arrives nested; `state` flattens it.
+
+    I read the state from the immediate region first. Every municipality has
+    one. Some have no microregion: Boa Esperança do Norte (MT) arrives with
+    `microrregiao` null.
+    """
 
     id: int
     name: str = Field(alias="nome")
     microregion: _Microregion | None = Field(default=None, alias="microrregiao")
+    immediate_region: _ImmediateRegion | None = Field(default=None, alias="regiao-imediata")
 
     @property
     def state(self) -> _StateRef | None:
+        immediate = self.immediate_region
+        if immediate is not None and immediate.intermediate_region is not None:
+            return immediate.intermediate_region.state
         if self.microregion is None or self.microregion.mesoregion is None:
             return None
         return self.microregion.mesoregion.state
