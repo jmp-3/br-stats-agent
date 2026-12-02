@@ -22,6 +22,14 @@ from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
+from br_stats_agent.evals.questions import (
+    DEFAULT_OUTPUT,
+    GenerationError,
+    QuestionGenerator,
+    category_counts,
+    load_catalog,
+    write_jsonl,
+)
 from br_stats_agent.evals.retrieval import (
     DEFAULT_CASES,
     evaluate,
@@ -92,7 +100,7 @@ def _run(main: Coroutine[Any, Any, None]) -> None:
     """Run a command, printing an API or database failure as one line instead of a traceback."""
     try:
         asyncio.run(main)
-    except (ApiError, IngestError) as exc:
+    except (ApiError, IngestError, GenerationError) as exc:
         errors.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
     except psycopg.OperationalError as exc:
@@ -402,6 +410,42 @@ def eval_retrieval(
                         f"got {', '.join(miss.ranked) or '-'}",
                         markup=False,
                     )
+
+    _run(run())
+
+
+@eval_app.command("generate")
+def eval_generate(
+    count: Annotated[int, typer.Option(help="How many questions")] = 50,
+    seed: Annotated[
+        int, typer.Option(help="Random seed; the same seed draws the same questions")
+    ] = 0,
+    out: Annotated[Path, typer.Option(help="Where to write the questions, as JSON lines")] = (
+        DEFAULT_OUTPUT
+    ),
+) -> None:
+    """Generate single value, comparison, ranking and change questions with expected answers."""
+
+    async def run() -> None:
+        settings = get_settings()
+        async with (
+            response_cache(settings) as cache,
+            open_pool(settings.database_url, max_size=2) as pool,
+            _http(settings, settings.servicodados_base_url, cache) as ibge,
+            _http(settings, settings.sidra_base_url, cache) as sidra,
+            _http(settings, settings.bcb_api_base_url, cache) as bcb,
+        ):
+            catalog = await load_catalog(pool, AgregadosClient(ibge))
+            generator = QuestionGenerator(
+                catalog, SidraClient(sidra), SgsClient(bcb), seed=seed, today=date.today()
+            )
+            questions = await generator.generate(category_counts(count))
+        write_jsonl(questions, out)
+        output = Table("category", "questions")
+        for category in sorted({q.category for q in questions}):
+            output.add_row(category, str(sum(q.category == category for q in questions)))
+        console.print(output)
+        console.print(f"wrote {len(questions)} questions to {out}")
 
     _run(run())
 
