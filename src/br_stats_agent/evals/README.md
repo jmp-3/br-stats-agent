@@ -1,7 +1,7 @@
 # evals
 
 This evals module measures the search against a fixed set of queries with known
-answers.
+answers, and generates the benchmark questions the agent will be scored on.
 
 `load_cases` reads `benchmark/retrieval.yaml`. `evaluate` sends each query through a
 `Searcher` in each search mode, and `markdown_table` prints recall@5 and top-1
@@ -11,11 +11,20 @@ evals module is structured in the following way:
 
     .../evals
     ├── __init__.py
+    ├── measures.py
+    ├── questions.py
     ├── retrieval.py
+    ├── wording.py
     └── README.md
 
 Files:
 - `retrieval.py`: loads the retrieval set, runs it, and scores each mode.
+- `measures.py`: lists what a question may ask of each scope table and SGS series,
+  with the Portuguese noun for it.
+- `wording.py`: words places, periods and dates in Portuguese, with the right
+  contraction: "na Bahia", "em Pernambuco", "no 2º trimestre de 2025".
+- `questions.py`: samples questions, fetches their values and computes the expected
+  answers.
 
 Classes and functions:
 - `retrieval.RetrievalCase`: one query and the keys of every document that answers it.
@@ -27,6 +36,15 @@ Classes and functions:
   `retrieval.markdown_table(reports)`.
 - `retrieval.unknown_keys(cases, indexed)`: expected documents missing from the index.
   `bsa eval retrieval` stops on any, because such a case could never pass.
+- `measures.SidraMeasure` and `measures.SgsMeasure`: one variable or series a
+  question may ask about, with its noun, levels, categories and kind (`level`, `rate`
+  or `index`). `SIDRA_MEASURES` and `SGS_MEASURES` hold the curated list.
+- `questions.load_catalog(pool, agregados)`: reads the metadata, periods, states and
+  municipalities into a `Catalog`, after `check_measures` confirms the measures.
+- `questions.QuestionGenerator(catalog, sidra, sgs, *, seed, today)`:
+  `generate(counts)` returns a list of `GeneratedQuestion`.
+- `questions.category_counts(total)`: splits a total across the four categories.
+- `questions.write_jsonl(questions, path)` and `questions.load_questions(path)`.
 
 ## Retrieval set
 
@@ -66,10 +84,52 @@ The 11 misses left were checked by hand, and none is a labelling error:
 The set was also used to choose the discontinued filter and the "IPCA-15" rule, so
 these numbers flatter the search a little.
 
+## Question generator
+
+`bsa eval generate` writes `benchmark/questions/standard.jsonl`: 50 questions in four
+categories, in the shares of the full set.
+
+| Category | Questions | Example | Expected answer |
+|---|---|---|---|
+| Single value | 17 | Qual era a taxa de desocupação no Brasil no 4º trimestre de 2023? | the value and its unit |
+| Comparison | 13 | Compare a população residente da Paraíba e de Goiás no Censo 2022. | both values and their difference |
+| Ranking | 8 | Qual estado do Norte teve a maior quantidade produzida de soja em 2020? | the place and its value |
+| Change | 12 | Quanto o IPCA acumulou em 2020? | both values, the difference and the percent change |
+
+The generator samples each question from the ingested metadata:
+- `measures.py` lists the variables worth asking about. A measure the metadata does
+  not support stops the run before any request.
+- Periods come from Agregados, from 2015 on. Places come from Postgres. A
+  municipality whose name exists in another state is left out, because that
+  question belongs to the ambiguous-place category.
+- Each category takes its measures in turns, so the 11 sources all appear.
+- Selic and the dollar rate appear only as single values on one day.
+
+Every expected number is computed in code with `Decimal`:
+- A difference is exact.
+- A percent change is rounded to two decimals.
+- A rate's difference is in percentage points.
+- The IPCA accumulated in a year comes from the number index, December to December,
+  which matches the published figure.
+
+A combination SIDRA rejects is drawn again, and so is one with a missing value, a
+tie for first place or a repeated question. Values are fetched without the response
+cache, so `retrieved_on` is the day they were read. The same seed draws the same
+questions while the published values stay the same.
+
+Each line of the file holds:
+- the question, its category and `document`, the search key of its source.
+- the variable, classification, category, level, places and periods it was drawn
+  from.
+- the API paths queried and the observations they returned.
+- `expected`, every number a correct answer gives, with its label and unit.
+- `expected_place` for a ranking, and `retrieved_on`.
+
 ## Example Usage
 
 ```bash
 uv run bsa eval retrieval --misses
+uv run bsa eval generate --count 50 --seed 0
 ```
 
 ```python

@@ -50,6 +50,10 @@ uv run bsa search "produção física industrial" --all   # include discontinued
 
 # Recall@5 and top-1 accuracy of each search mode on benchmark/retrieval.yaml
 uv run bsa eval retrieval --misses
+
+# 50 single value, comparison, ranking and change questions with their expected
+# answers, fetched from the APIs, into benchmark/questions/standard.jsonl
+uv run bsa eval generate --count 50 --seed 0
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
@@ -131,8 +135,11 @@ src/br_stats_agent/
     index.py         writes documents and embeddings, re-embedding only changes
     hybrid.py        vector, full-text and hybrid search
   evals/
-    README.md        the retrieval set and its results
+    README.md        the retrieval set, its results and the question generator
     retrieval.py     scores the search modes on the retrieval set
+    measures.py      what questions may ask of each table and series
+    wording.py       Portuguese wording of places, periods and dates
+    questions.py     samples questions and computes their expected answers
   bcb/
     README.md        SGS windows and Focus dates
     sgs.py           time series by SGS code
@@ -145,6 +152,8 @@ src/br_stats_agent/
 db/schema.sql        the whole schema, idempotent
 benchmark/
   retrieval.yaml     80 search queries with the documents that answer them
+  questions/
+    standard.jsonl   50 generated questions with their expected answers
 scripts/             fixture recording
 tests/               suite and fixtures
 ```
