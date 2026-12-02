@@ -68,3 +68,27 @@ SELECT m.normalized_name,
   JOIN state s ON s.id = m.state_id
  GROUP BY m.normalized_name
 HAVING count(DISTINCT m.state_id) > 1;
+
+-- One document per SIDRA table, SGS series and Focus indicator. `search_text` is
+-- the document passed through text.normalize_for_search, so full-text search
+-- ignores accents the same way place lookup does. An embedding is recomputed only when the
+-- document or the model changes. A discontinued table stays in the index but
+-- search leaves it out unless asked.
+CREATE TABLE IF NOT EXISTS search_document (
+    kind             text         NOT NULL CHECK (kind IN ('sidra', 'sgs', 'focus')),
+    source_id        text         NOT NULL,
+    title            text         NOT NULL,
+    content          text         NOT NULL,
+    in_scope         boolean      NOT NULL,
+    discontinued     boolean      NOT NULL DEFAULT false,
+    search_text      text         NOT NULL,
+    search_vector    tsvector     GENERATED ALWAYS AS (to_tsvector('portuguese', search_text)) STORED,
+    embedding_model  text         NOT NULL,
+    embedding        vector(1024) NOT NULL,
+    PRIMARY KEY (kind, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS search_document_search_vector_idx
+    ON search_document USING gin (search_vector);
+CREATE INDEX IF NOT EXISTS search_document_embedding_idx
+    ON search_document USING hnsw (embedding vector_cosine_ops);
