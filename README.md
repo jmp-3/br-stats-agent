@@ -9,7 +9,8 @@ does no arithmetic.
 
 ## Setup
 
-Needs [uv](https://docs.astral.sh/uv/) and Docker.
+Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with access to
+Titan Text Embeddings v2 in Bedrock, which embeds the search index.
 
 ```bash
 uv sync --all-groups
@@ -38,8 +39,17 @@ uv run bsa sgs 1 --last 5
 # The Focus IPCA forecasts collected on 14 March 2025, one row per target year
 uv run bsa focus IPCA 2025-03-14
 
-# Load the SIDRA catalogue, the scope tables' metadata and every place into Postgres
+# Load the SIDRA catalogue, the scope tables' metadata and every place into Postgres,
+# then build the search index
 uv run bsa ingest
+
+# Search the tables, series and Focus indicators: hybrid, vector or text
+uv run bsa search "taxa de desocupação em Pernambuco"
+uv run bsa search "dólar" --mode text
+uv run bsa search "produção física industrial" --all   # include discontinued tables
+
+# Recall@5 and top-1 accuracy of each search mode on benchmark/retrieval.yaml
+uv run bsa eval retrieval --misses
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
@@ -71,7 +81,8 @@ asyncio.run(main())
 
 `src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
 and classifications. `src/br_stats_agent/bcb/README.md` covers SGS windows and Focus
-dates.
+dates. `src/br_stats_agent/search/README.md` covers the index and the search modes,
+and `src/br_stats_agent/evals/README.md` the retrieval set and its results.
 
 ## Checks
 
@@ -112,7 +123,16 @@ src/br_stats_agent/
   scope.yaml         the tables, series and indicators in version 1 scope
   scope.py           typed loader for scope.yaml
   ingest.py          loads the catalogue and places into Postgres
-  cli.py             smoke-test CLI
+  cli.py             the bsa command
+  search/
+    README.md        documents, search modes, discontinued tables
+    documents.py     one text per table, series and Focus indicator
+    embeddings.py    Titan v2 embeddings through Bedrock
+    index.py         writes documents and embeddings, re-embedding only changes
+    hybrid.py        vector, full-text and hybrid search
+  evals/
+    README.md        the retrieval set and its results
+    retrieval.py     scores the search modes on the retrieval set
   bcb/
     README.md        SGS windows and Focus dates
     sgs.py           time series by SGS code
@@ -123,11 +143,12 @@ src/br_stats_agent/
     agregados.py     table metadata
     localidades.py   states and municipalities
 db/schema.sql        the whole schema, idempotent
+benchmark/
+  retrieval.yaml     80 search queries with the documents that answer them
 scripts/             fixture recording
 tests/               suite and fixtures
 ```
 
-The data layer and the ingestion are implemented. `src/br_stats_agent/README.md` lists the planned
-layers above it. Outside the package, the plan adds a `Dockerfile`, `infra/` for the
-Terraform deployment to AWS, and `benchmark/` for the generated questions and the
-evaluation reports.
+The data layer, the ingestion and the search are implemented.
+`src/br_stats_agent/README.md` lists the layers above them. Outside the package, a
+`Dockerfile` and `infra/` (the Terraform deployment to AWS) are still to come.

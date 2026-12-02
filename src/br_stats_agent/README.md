@@ -3,14 +3,14 @@
 This agent will answer questions about Brazilian official statistics.
 
 The br_stats_agent module will contain the whole agent. It is built in layers, and each
-layer imports only the layers below it. The data layer and `ingest.py` are
+layer imports only the layers below it. The data layer, `ingest.py` and the search are
 implemented. The rest is planned.
 
 | Layer | Contents | Status |
 |---|---|---|
-| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (question generator and harness), `mcp_server.py` | `cli.py` implemented, else todo |
+| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py` and `evals/retrieval.py` implemented, else todo |
 | Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | todo |
-| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | `ingest.py` implemented, else todo |
+| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | implemented |
 | Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
 
 The rest of this README describes the data layer and the ingestion.
@@ -29,11 +29,22 @@ together for one query at a time.
     │   ├── olinda.py
     │   ├── sgs.py
     │   └── README.md
+    ├── evals
+    │   ├── __init__.py
+    │   ├── retrieval.py
+    │   └── README.md
     ├── ibge
     │   ├── __init__.py
     │   ├── agregados.py
     │   ├── localidades.py
     │   ├── sidra.py
+    │   └── README.md
+    ├── search
+    │   ├── __init__.py
+    │   ├── documents.py
+    │   ├── embeddings.py
+    │   ├── hybrid.py
+    │   ├── index.py
     │   └── README.md
     ├── __init__.py
     ├── cache.py
@@ -50,8 +61,13 @@ together for one query at a time.
 Subfolders:
 - `bcb`: contains one client for each of the two Banco Central APIs: SGS and Olinda.
   See its README for the details.
+- `evals`: scores the search on a set of 80 queries with known answers, and holds
+  the results. See its README for the details.
 - `ibge`: contains one client for each of the three IBGE APIs: SIDRA, Agregados and
   Localidades. See its README for the details.
+- `search`: indexes every SIDRA table, SGS series and Focus indicator, and finds the
+  ones that answer a question with hybrid vector and full-text search. See its README
+  for the details.
 
 Files:
 - `config.py`: keeps every environment-specific value out of the code, such as the
@@ -78,7 +94,9 @@ Files:
   runs `db/schema.sql` over an autocommit connection.
 - `text.py`: defines when two names are equal, so
   "sao paulo" finds São Paulo regardless of accents, case or spacing. It defines the function `normalize(value)`, which applies Unicode NFKD decomposition, drops
-  the combining marks, collapses whitespace with a regex and casefolds the result.
+  the combining marks, collapses whitespace with a regex and casefolds the result,
+  and the function `normalize_for_search(value)`, which also drops a hyphen between a
+  letter and a digit, so a query for "IPCA-15" matches the title "IPCA15".
 - `scope.yaml`: lists the statistics in version 1 scope, so ingestion and search read
   one list instead of hard-coding table ids. It holds the keys `ibge_tables` (id and
   topic), `sgs_series` (code, topic, title and frequency) and `focus_indicators`
@@ -98,13 +116,15 @@ Files:
 - `cli.py`: It is the composition root for manual use, wiring the settings, the cache
   and the clients together so one query can run against the live APIs from a terminal. It defines `app`, the `typer.Typer` instance installed as the
   `bsa` command, the command functions `values`, `metadata`, `municipality`, `sgs`,
-  `focus`, `ingest` and `db_init` (run as `bsa db init`), and the async context manager function
+  `focus`, `ingest`, `search`, `db_init` (run as `bsa db init`) and `eval_retrieval`
+  (run as `bsa eval retrieval`), and the async context manager function
   `response_cache(settings)`, which yields a `PostgresResponseCache`, or a `NullCache` when the
   pool cannot connect within two seconds.
 
 ## Ingestion
 
-`bsa ingest` applies the schema and then runs `ingest_all`. Each step fetches
+`bsa ingest` applies the schema, runs `ingest_all` and then builds the search index
+(see `search/README.md`). Each ingestion step fetches
 everything first and writes it in one transaction. It upserts every row it fetched
 and deletes the rows the API no longer returns. A run on an empty database and a
 rerun on a populated one end in the same state.
