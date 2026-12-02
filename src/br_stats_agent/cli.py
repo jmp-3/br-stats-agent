@@ -1,4 +1,4 @@
-"""Smoke-test CLI for the data layer."""
+"""The bsa command: data queries, ingestion, search and evaluation."""
 
 from __future__ import annotations
 
@@ -7,10 +7,12 @@ import logging
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from datetime import date, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import psycopg
 import typer
+from botocore.exceptions import BotoCoreError, ClientError
 from psycopg_pool import PoolTimeout
 from rich.console import Console
 from rich.table import Table
@@ -20,16 +22,29 @@ from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
+from br_stats_agent.evals.retrieval import (
+    DEFAULT_CASES,
+    evaluate,
+    load_cases,
+    markdown_table,
+    unknown_keys,
+)
 from br_stats_agent.http import ApiError, JsonHttpClient, NullCache, ResponseCache
 from br_stats_agent.ibge.agregados import AgregadosClient
 from br_stats_agent.ibge.localidades import LocalidadesClient
 from br_stats_agent.ibge.sidra import SidraClient, SidraQuery
 from br_stats_agent.ingest import IngestError, ingest_all
 from br_stats_agent.scope import load_scope
+from br_stats_agent.search.documents import load_documents
+from br_stats_agent.search.embeddings import TitanEmbedder
+from br_stats_agent.search.hybrid import MODES, Mode, Searcher
+from br_stats_agent.search.index import build_index
 
 app = typer.Typer(no_args_is_help=True, help="Brazilian Statistics Assistant")
 db_app = typer.Typer(no_args_is_help=True, help="Database maintenance")
 app.add_typer(db_app, name="db")
+eval_app = typer.Typer(no_args_is_help=True, help="Evaluations")
+app.add_typer(eval_app, name="eval")
 
 console = Console()
 errors = Console(stderr=True)
@@ -83,6 +98,13 @@ def _run(main: Coroutine[Any, Any, None]) -> None:
     except psycopg.OperationalError as exc:
         errors.print(f"[red]database unreachable: {exc}[/red]")
         raise typer.Exit(code=1) from exc
+    except (BotoCoreError, ClientError) as exc:
+        errors.print(f"[red]Bedrock: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+
+def _embedder(settings: Settings) -> TitanEmbedder:
+    return TitanEmbedder.for_region(settings.aws_region, settings.embedding_model)
 
 
 def _parse_date(value: str) -> date:
@@ -194,7 +216,7 @@ def municipality(name_or_id: Annotated[str, typer.Argument(help="Name or IBGE co
 
 @app.command("ingest")
 def ingest() -> None:
-    """Load the SIDRA catalogue, the scope tables' metadata and every place. Rerunnable."""
+    """Load the catalogue, scope metadata and places, then build the search index. Rerunnable."""
 
     async def run() -> None:
         settings = get_settings()
@@ -216,6 +238,21 @@ def ingest() -> None:
         console.print(f"names in more than one state: {len(report.ambiguous_names)}")
         for name in report.ambiguous_names:
             console.print(f"  {name.normalized_name}  ({', '.join(name.states)})")
+
+        async with open_pool(settings.database_url, max_size=2) as pool:
+            documents = await load_documents(pool, load_scope())
+            counts = await build_index(
+                pool,
+                _embedder(settings),
+                documents,
+                progress=lambda done, total: errors.print(
+                    f"[dim]embedded {done:,} of {total:,}[/dim]"
+                ),
+            )
+        console.print(
+            f"search index: {counts.documents:,} documents, {counts.embedded:,} embedded, "
+            f"{counts.removed:,} removed"
+        )
 
     _run(run())
 
@@ -291,6 +328,80 @@ def focus(
             output.add_row(*([row.indicator_detail or ""] if with_detail else []), *cells)
         console.print(f"[bold]{indicator}[/bold], collected on {day.isoformat()}")
         console.print(output)
+
+    _run(run())
+
+
+@app.command("search")
+def search(
+    query: Annotated[str, typer.Argument(help="A question or keywords, in Portuguese")],
+    mode: Annotated[Mode, typer.Option(help="vector, text or hybrid")] = "hybrid",
+    limit: Annotated[int, typer.Option(help="How many results")] = 10,
+    include_discontinued: Annotated[
+        bool, typer.Option("--all", help="Include discontinued tables")
+    ] = False,
+) -> None:
+    """Search the SIDRA tables, SGS series and Focus indicators."""
+
+    async def run() -> None:
+        settings = get_settings()
+        async with open_pool(settings.database_url, max_size=2) as pool:
+            hits = await Searcher(pool, _embedder(settings)).search(
+                query, mode=mode, limit=limit, include_discontinued=include_discontinued
+            )
+        if not hits:
+            console.print("[yellow]no results[/yellow]")
+            return
+        output = Table("key", "scope", "ended", "score", "title")
+        for hit in hits:
+            output.add_row(
+                hit.key,
+                "yes" if hit.in_scope else "",
+                "yes" if hit.discontinued else "",
+                f"{hit.score:.4f}",
+                hit.title,
+            )
+        console.print(output)
+
+    _run(run())
+
+
+@eval_app.command("retrieval")
+def eval_retrieval(
+    cases_path: Annotated[
+        Path, typer.Option("--cases", help="The retrieval set, a YAML list of cases")
+    ] = DEFAULT_CASES,
+    show_misses: Annotated[
+        bool, typer.Option("--misses", help="List the queries each mode missed")
+    ] = False,
+) -> None:
+    """Recall@5 and top-1 accuracy of vector, text and hybrid search on the retrieval set."""
+    cases = load_cases(cases_path)
+
+    async def run() -> None:
+        settings = get_settings()
+        async with open_pool(settings.database_url, max_size=2) as pool:
+            async with pool.connection() as conn:
+                rows = await (
+                    await conn.execute("SELECT kind || ':' || source_id FROM search_document")
+                ).fetchall()
+            unknown = unknown_keys(cases, {row[0] for row in rows})
+            if unknown:
+                errors.print(f"[red]expected documents not in the index: {unknown}[/red]")
+                raise typer.Exit(code=1)
+            reports = await evaluate(Searcher(pool, _embedder(settings)), cases, MODES)
+        console.print(f"{len(cases)} queries\n")
+        console.print(markdown_table(reports), markup=False)
+        if show_misses:
+            for report in reports:
+                console.print(f"\n[bold]{report.mode}[/bold] missed {len(report.misses())}")
+                for miss in report.misses():
+                    console.print(f"  {miss.case.query}", markup=False)
+                    console.print(
+                        f"    expected {', '.join(miss.case.expected)}; "
+                        f"got {', '.join(miss.ranked) or '-'}",
+                        markup=False,
+                    )
 
     _run(run())
 
