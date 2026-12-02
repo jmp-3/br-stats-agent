@@ -13,6 +13,7 @@ dependencies = [
     "typer>=0.15.1",
     "rich>=13.9.4",
     "pyyaml>=6.0.4",
+    "boto3>=1.44.17",
 ]
 
 [project.scripts]
@@ -27,6 +28,7 @@ packages = ["src/br_stats_agent"]
 
 [dependency-groups]
 dev = [
+    "boto3-stubs[bedrock-runtime]>=1.44.16",
     "mypy>=2.4.1",
     "pre-commit>=4.1.0",
     "pytest>=9.2.0",

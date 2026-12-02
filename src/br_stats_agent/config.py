@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     http_max_attempts: int = 4
     user_agent: str = DEFAULT_USER_AGENT
 
+    aws_region: str = "us-east-1"
+    embedding_model: str = "amazon.titan-embed-text-v2:0"
+
     # Seven days. Published statistics change on a release calendar.
     cache_ttl_seconds: int = 604_800
 
