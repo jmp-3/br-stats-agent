@@ -6,6 +6,7 @@ import re
 import unicodedata
 
 _WHITESPACE = re.compile(r"\s+")
+_LETTER_HYPHEN_DIGIT = re.compile(r"(?<=[a-z])-(?=\d)")
 
 
 def normalize(value: str) -> str:
@@ -18,3 +19,12 @@ def normalize(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
     without_accents = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return _WHITESPACE.sub(" ", without_accents).strip().casefold()
+
+
+def normalize_for_search(value: str) -> str:
+    """`normalize`, and a hyphen between a letter and a digit dropped.
+
+    IBGE titles write "IPCA15" and users type "IPCA-15". Postgres splits the
+    hyphenated form into other tokens, so the two would never match.
+    """
+    return _LETTER_HYPHEN_DIGIT.sub("", normalize(value))
