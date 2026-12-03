@@ -17,7 +17,7 @@ Claude Haiku 4.5 in us-east-2, which paraphrases the benchmark questions.
 uv sync --all-groups
 cp .env.example .env
 docker compose up -d        # Postgres with pgvector, host port 5433
-uv run bsa db init          # applies db/schema.sql
+uv run bsa db init          # applies the schema
 ```
 
 ## Run
@@ -49,7 +49,7 @@ uv run bsa search "taxa de desocupação em Pernambuco"
 uv run bsa search "dólar" --mode text
 uv run bsa search "produção física industrial" --all   # include discontinued tables
 
-# Recall@5 and top-1 accuracy of each search mode on benchmark/retrieval.yaml
+# Recall@5 and top-1 accuracy of each search mode on the retrieval set
 uv run bsa eval retrieval --misses
 
 # 400 questions in eight categories with their expected answers, fetched from the
@@ -128,6 +128,7 @@ src/br_stats_agent/
   http.py            one async JSON client: timeouts, retries, caching
   cache.py           Postgres-backed cache of raw API responses
   db.py              connection pool, schema application
+  schema.sql         the whole schema, idempotent
   text.py            name normalization (accents, case, whitespace)
   scope.yaml         the tables, series and indicators in version 1 scope
   scope.py           typed loader for scope.yaml
@@ -142,6 +143,7 @@ src/br_stats_agent/
   evals/
     README.md        the retrieval set, its results and the question generator
     retrieval.py     scores the search modes on the retrieval set
+    retrieval.yaml   80 search queries with the documents that answer them
     measures.py      what questions may ask of each table, series and indicator
     wording.py       Portuguese wording of places, periods and dates
     questions.py     samples questions and computes their expected answers
@@ -156,9 +158,7 @@ src/br_stats_agent/
     sidra.py         /values queries and parsing
     agregados.py     table metadata
     localidades.py   states and municipalities
-db/schema.sql        the whole schema, idempotent
 benchmark/
-  retrieval.yaml     80 search queries with the documents that answer them
   README.md          the dataset card
   questions/
     out_of_scope.yaml  40 hand-written questions the assistant must refuse

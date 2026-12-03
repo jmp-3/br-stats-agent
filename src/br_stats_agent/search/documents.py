@@ -70,7 +70,14 @@ def scope_table_document(survey: str, table: TableMetadata) -> SearchDocument:
     for classification in table.classifications:
         names = [category.name for category in classification.categories[:MAX_CATEGORIES]]
         lines.append(f"{classification.name}: " + ", ".join(names))
-    return SearchDocument("sidra", str(table.id), table.name, "\n".join(lines), in_scope=True)
+    return SearchDocument(
+        "sidra",
+        str(table.id),
+        table.name,
+        "\n".join(lines),
+        in_scope=True,
+        discontinued=is_discontinued(table.name),
+    )
 
 
 def series_document(series: ScopeSeries) -> SearchDocument:

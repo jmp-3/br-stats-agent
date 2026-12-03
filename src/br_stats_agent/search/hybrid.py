@@ -74,6 +74,8 @@ class Searcher:
         limit: int = 10,
         include_discontinued: bool = False,
     ) -> list[SearchHit]:
+        if limit < 1:
+            raise ValueError(f"limit must be at least 1, not {limit}")
         if mode == "vector":
             return await self.by_vector(query, limit, include_discontinued)
         if mode == "text":
@@ -87,9 +89,10 @@ class Searcher:
     ) -> list[SearchHit]:
         [embedding] = await self._embedder.embed([query])
         async with self._pool.connection() as conn, conn.transaction():
-            # HNSW finds ef_search candidates before the WHERE clause filters them,
-            # and its default of 40 would cap a longer list.
+            # HNSW finds ef_search candidates before the WHERE clause filters them.
+            # An iterative scan keeps fetching until enough survive the filter.
             await conn.execute(f"SET LOCAL hnsw.ef_search = {max(2 * limit, 100):d}")
+            await conn.execute("SET LOCAL hnsw.iterative_scan = strict_order")
             rows = await (
                 await conn.execute(
                     """

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from br_stats_agent.search.hybrid import Mode, Searcher
 
-DEFAULT_CASES = Path(__file__).resolve().parents[3] / "benchmark" / "retrieval.yaml"
+DEFAULT_CASES = Path(__file__).resolve().with_name("retrieval.yaml")
 
 TOP_K = 5
 
