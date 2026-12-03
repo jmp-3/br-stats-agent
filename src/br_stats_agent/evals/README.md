@@ -243,13 +243,13 @@ On 3 December 2026, 3 runs over the development set (201 questions):
 
 | Metric | Mean | Range |
 |---|---|---|
-| Numeric accuracy | 3.1% | 2.9% to 3.6% |
-| Correct refusals | 95.1% | 95.1% |
+| Numeric accuracy | 2.9% | 2.1% to 4.3% |
+| Correct refusals | 87.8% | 87.8% |
 | False refusals | 33.3% | 32.9% to 33.6% |
-| Clarification precision | 77.6% | 77.3% to 78.3% |
-| Clarification recall | 86.7% | 85.0% to 90.0% |
-| Ambiguous places correct | 15.0% | 10.0% to 20.0% |
-| Latency p95 | 2.30 s | 1.57 s to 3.67 s |
+| Clarification precision | 78.5% | 77.3% to 81.0% |
+| Clarification recall | 85.0% | 85.0% |
+| Ambiguous places correct | 11.7% | 10.0% to 15.0% |
+| Latency p95 | 1.60 s | 1.55 s to 1.65 s |
 | Cost per 100 questions | $0.065 | |
 
 It refuses well and asks for clarification often, but the numbers are wrong: it states

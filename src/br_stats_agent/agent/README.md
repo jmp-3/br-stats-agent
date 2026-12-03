@@ -5,9 +5,28 @@ LangGraph graph whose nodes each do one step, so each step can be tested and mea
 its own. The LLM routes the question, plans the data request and words the answer. Code
 resolves the places, queries the APIs and computes every number.
 
-    route ──> search ──> plan ──> fetch ──> answer
-      │                    │        │
-      └──> refuse          └────────┴──> stop with a refusal or a clarification
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "20px"}, "flowchart": {"padding": 20, "wrappingWidth": 320}}}%%
+flowchart TD
+    route["`**route**
+    The LLM sends the question to IBGE, Banco Central or out of scope`"]
+    search["`**search**
+    Hybrid search returns the 5 closest tables, series or indicators in scope`"]
+    plan["`**plan**
+    The LLM picks one candidate and its variable, category, level, places, periods and operation`"]
+    fetch["`**fetch**
+    Code resolves the places, calls SIDRA, SGS or Olinda and computes differences, changes and rankings`"]
+    answer["`**answer**
+    The LLM writes one to three sentences from the computed facts and cites the source`"]
+    refuse["`**refuse**
+    The question is not about IBGE or Banco Central statistics`"]
+    stop["`**refuse or clarify**
+    No data for the period, an unknown place, or a municipality name found in several states`"]
+    route --> search --> plan --> fetch --> answer
+    route -.-> refuse
+    plan -.-> stop
+    fetch -.-> stop
+```
 
 agent module is structured in the following way:
 
@@ -59,19 +78,22 @@ Classes and functions:
 
 ## Results
 
-One run over the development set, with Amazon Nova 2 Lite:
+The development set with Amazon Nova 2 Lite, over the 171 scope tables. The baseline
+is the mean of three runs, the agent one run:
 
 | Metric | Baseline | Agent |
 |---|---|---|
-| Numeric accuracy | 3.1% | 72.9% |
-| Correct refusals | 95.1% | 92.7% |
-| False refusals | 33.3% | 13.6% |
-| Clarification recall | 86.7% | 80.0% |
-| Latency p95 | 2.30 s | 3.92 s |
-| Cost per 100 questions | $0.065 | $0.179 |
+| Numeric accuracy | 2.9% | 56.4% |
+| Correct refusals | 87.8% | 95.1% |
+| False refusals | 33.3% | 24.3% |
+| Clarification recall | 85.0% | 70.0% |
+| Latency p95 | 1.60 s | 4.79 s |
+| Cost per 100 questions | $0.065 | $0.196 |
 
-Comparisons are the weakest category, at 36.7%: the answer often leaves out the
-difference that code computed.
+Comparisons are the weakest category, at 20.0%: the answer often leaves out the
+difference that code computed. Most other misses come from the wider scope: the planner
+picks a neighbouring table, such as a PNAD population table instead of the population
+estimates, or a level the table does not have.
 
 ## Example Usage
 
