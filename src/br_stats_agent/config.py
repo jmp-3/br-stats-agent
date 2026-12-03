@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Claude on Bedrock is enabled in a different region from Titan.
     llm_region: str = "us-east-2"
     paraphrase_model: str = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+    baseline_model: str = "us.amazon.nova-2-lite-v1:0"
 
     # Seven days. Published statistics change on a release calendar.
     cache_ttl_seconds: int = 604_800
