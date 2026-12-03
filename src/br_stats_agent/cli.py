@@ -26,7 +26,17 @@ from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
 from br_stats_agent.evals.baseline import BedrockBaseline
 from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
-from br_stats_agent.evals.harness import run_once, write_results
+from br_stats_agent.evals.harness import load_results, run_once, write_results
+from br_stats_agent.evals.judge import (
+    BedrockVerdict,
+    agreement,
+    judge_results,
+    label_sheet,
+    load_judgments,
+    with_section,
+    write_judgments,
+)
+from br_stats_agent.evals.judge import markdown as faithfulness_markdown
 from br_stats_agent.evals.measures import CATEGORIES
 from br_stats_agent.evals.paraphrase import BedrockChat, Paraphraser, StateName
 from br_stats_agent.evals.questions import (
@@ -573,6 +583,83 @@ def eval_run(
         console.print(f"wrote {folder}")
 
     _run(run())
+
+
+def _run_folder(folder: Path) -> Path:
+    if not (folder / "results.jsonl").exists():
+        raise typer.BadParameter(f"no results.jsonl in {folder}")
+    return folder
+
+
+@eval_app.command("judge")
+def eval_judge(
+    folder: Annotated[Path, typer.Argument(help="A run folder, e.g. benchmark/runs/<name>")],
+    run_number: Annotated[
+        int | None, typer.Option("--run", min=1, help="Judge one run only; all runs if omitted")
+    ] = 1,
+    concurrency: Annotated[int, typer.Option(min=1, help="Replies judged at once")] = 4,
+) -> None:
+    """Judge the faithfulness of a run's replies and add it to the run's report."""
+    folder = _run_folder(folder)
+    results = load_results(folder / "results.jsonl")
+    if run_number is not None:
+        results = [r for r in results if r.run == run_number]
+    questions = load_questions(DEFAULT_OUTPUT)
+    settings = get_settings()
+
+    async def run() -> None:
+        judgments = await judge_results(
+            BedrockVerdict.for_region(settings.llm_region, settings.judge_model),
+            results,
+            questions,
+            concurrency=concurrency,
+            progress=lambda done, total: (
+                errors.print(f"[dim]judged {done} of {total}[/dim]")
+                if done % 20 == 0 or done == total
+                else None
+            ),
+        )
+        write_judgments(judgments, folder / "judgments.jsonl")
+        section = faithfulness_markdown(judgments, settings.judge_model)
+        report = folder / "report.md"
+        old = report.read_text(encoding="utf-8") if report.exists() else ""
+        report.write_text(with_section(old, section), encoding="utf-8")
+        console.print(section, markup=False)
+        console.print(f"wrote {folder / 'judgments.jsonl'} and updated {report}")
+
+    _run(run())
+
+
+@eval_app.command("label-sheet")
+def eval_label_sheet(
+    folder: Annotated[Path, typer.Argument(help="A run folder with judgments.jsonl")],
+    count: Annotated[int, typer.Option(min=1, help="Replies to label")] = 30,
+    seed: Annotated[int, typer.Option(help="Random seed of the sample")] = 0,
+) -> None:
+    """Write labels.csv: judged claims with an empty column for a human verdict."""
+    folder = _run_folder(folder)
+    if not (folder / "judgments.jsonl").exists():
+        raise typer.BadParameter(f"no judgments.jsonl in {folder}; run bsa eval judge first")
+    sheet = label_sheet(
+        load_judgments(folder / "judgments.jsonl"),
+        load_results(folder / "results.jsonl"),
+        count=count,
+        seed=seed,
+    )
+    (folder / "labels.csv").write_text(sheet, encoding="utf-8")
+    console.print(f"wrote {folder / 'labels.csv'}: fill the human column with yes or no")
+
+
+@eval_app.command("agreement")
+def eval_agreement(
+    sheet: Annotated[Path, typer.Argument(help="A filled labels.csv")],
+) -> None:
+    """How often the judge agrees with the human labels, and Cohen's kappa."""
+    result = agreement(sheet.read_text(encoding="utf-8"))
+    if not result.labels:
+        raise typer.BadParameter("no claim has both a judge and a human label")
+    kappa = "n/a" if result.kappa is None else f"{result.kappa:.2f}"
+    console.print(f"{result.labels} claims, agreement {result.agreement:.1%}, kappa {kappa}")
 
 
 def _shown(value: object) -> str:

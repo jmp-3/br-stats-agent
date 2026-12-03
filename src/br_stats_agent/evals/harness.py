@@ -18,6 +18,7 @@ from br_stats_agent.evals.scoring import Reply, score
 # US dollars per million tokens, input and output, for the us. cross-region profiles.
 PRICES: dict[str, tuple[Decimal, Decimal]] = {
     "us.amazon.nova-2-lite-v1:0": (Decimal("0.33"), Decimal("2.75")),
+    "us.anthropic.claude-haiku-4-5-20251001-v1:0": (Decimal("1.10"), Decimal("5.50")),
 }
 
 
@@ -36,8 +37,12 @@ class Usage:
 
 @dataclass(frozen=True)
 class Answer:
+    """A reply, the usage of each model call, and the data the system based it on, one
+    fact per line. A system that retrieves nothing has no evidence."""
+
     reply: Reply
     usage: tuple[Usage, ...]
+    evidence: tuple[str, ...] | None = None
 
 
 class System(Protocol):
@@ -71,6 +76,7 @@ class Result(BaseModel):
     input_tokens: int
     output_tokens: int
     cost: Decimal | None
+    evidence: list[str] | None = None
 
 
 async def run_once(
@@ -144,6 +150,7 @@ async def _answer(system: System, question: GeneratedQuestion, run: int) -> Resu
         input_tokens=sum(usage.input_tokens for usage in answer.usage),
         output_tokens=sum(usage.output_tokens for usage in answer.usage),
         cost=None if None in costs else sum((c for c in costs if c is not None), Decimal(0)),
+        evidence=list(answer.evidence) if answer.evidence is not None else None,
     )
 
 
