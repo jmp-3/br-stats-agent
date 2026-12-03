@@ -9,8 +9,9 @@ does no arithmetic.
 
 ## Setup
 
-Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with access to
-Titan Text Embeddings v2 in Bedrock, which embeds the search index.
+Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
+access to Titan Text Embeddings v2 in us-east-1, which embeds the search index, and to
+Claude Haiku 4.5 in us-east-2, which paraphrases the benchmark questions.
 
 ```bash
 uv sync --all-groups
@@ -51,9 +52,12 @@ uv run bsa search "produção física industrial" --all   # include discontinued
 # Recall@5 and top-1 accuracy of each search mode on benchmark/retrieval.yaml
 uv run bsa eval retrieval --misses
 
-# 50 single value, comparison, ranking and change questions with their expected
-# answers, fetched from the APIs, into benchmark/questions/standard.jsonl
-uv run bsa eval generate --count 50 --seed 0
+# 400 questions in eight categories with their expected answers, fetched from the
+# APIs and paraphrased, into benchmark/questions/all.jsonl
+uv run bsa eval generate --count 400 --seed 0
+
+# The development, test and CI sets, and a sheet of 50 questions to check by hand
+uv run bsa eval split --seed 0
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
@@ -86,7 +90,8 @@ asyncio.run(main())
 `src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
 and classifications. `src/br_stats_agent/bcb/README.md` covers SGS windows and Focus
 dates. `src/br_stats_agent/search/README.md` covers the index and the search modes,
-and `src/br_stats_agent/evals/README.md` the retrieval set and its results.
+and `src/br_stats_agent/evals/README.md` the retrieval set, its results and how the
+benchmark questions are made. `benchmark/README.md` is the card of the question dataset.
 
 ## Checks
 
@@ -137,9 +142,11 @@ src/br_stats_agent/
   evals/
     README.md        the retrieval set, its results and the question generator
     retrieval.py     scores the search modes on the retrieval set
-    measures.py      what questions may ask of each table and series
+    measures.py      what questions may ask of each table, series and indicator
     wording.py       Portuguese wording of places, periods and dates
     questions.py     samples questions and computes their expected answers
+    paraphrase.py    rewrites questions with an LLM and checks the rewrite
+    dataset.py       the development, test and CI split
   bcb/
     README.md        SGS windows and Focus dates
     sgs.py           time series by SGS code
@@ -152,8 +159,14 @@ src/br_stats_agent/
 db/schema.sql        the whole schema, idempotent
 benchmark/
   retrieval.yaml     80 search queries with the documents that answer them
+  README.md          the dataset card
   questions/
-    standard.jsonl   50 generated questions with their expected answers
+    out_of_scope.yaml  40 hand-written questions the assistant must refuse
+    all.jsonl        400 generated questions with their expected answers
+    dev.jsonl        200 for development
+    test.jsonl       200 for the final measurement
+    ci.jsonl         40 from the development set, for the CI gate
+    paraphrases.json cached LLM paraphrases
 scripts/             fixture recording
 tests/               suite and fixtures
 ```

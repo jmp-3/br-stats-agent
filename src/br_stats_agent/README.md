@@ -8,7 +8,7 @@ implemented. The rest is planned.
 
 | Layer | Contents | Status |
 |---|---|---|
-| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py`, `evals/retrieval.py` and the question generator implemented, else todo |
+| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py`, `evals/retrieval.py` and the question generator and dataset implemented, else todo |
 | Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | todo |
 | Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | implemented |
 | Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
@@ -31,7 +31,9 @@ together for one query at a time.
     │   └── README.md
     ├── evals
     │   ├── __init__.py
+    │   ├── dataset.py
     │   ├── measures.py
+    │   ├── paraphrase.py
     │   ├── questions.py
     │   ├── retrieval.py
     │   ├── wording.py
@@ -65,8 +67,8 @@ Subfolders:
 - `bcb`: contains one client for each of the two Banco Central APIs: SGS and Olinda.
   See its README for the details.
 - `evals`: scores the search on a set of 80 queries with known answers, and
-  generates benchmark questions with exact expected answers. See its README for the
-  details.
+  generates the benchmark questions with exact expected answers and splits them into
+  development, test and CI sets. See its README for the details.
 - `ibge`: contains one client for each of the three IBGE APIs: SIDRA, Agregados and
   Localidades. See its README for the details.
 - `search`: indexes every SIDRA table, SGS series and Focus indicator, and finds the
@@ -121,7 +123,8 @@ Files:
   and the clients together so one query can run against the live APIs from a terminal. It defines `app`, the `typer.Typer` instance installed as the
   `bsa` command, the command functions `values`, `metadata`, `municipality`, `sgs`,
   `focus`, `ingest`, `search`, `db_init` (run as `bsa db init`), `eval_retrieval`
-  (run as `bsa eval retrieval`) and `eval_generate` (run as `bsa eval generate`), and the async context manager function
+  (run as `bsa eval retrieval`), `eval_generate` (run as `bsa eval generate`) and
+  `eval_split` (run as `bsa eval split`), and the async context manager function
   `response_cache(settings)`, which yields a `PostgresResponseCache`, or a `NullCache` when the
   pool cannot connect within two seconds.
 
