@@ -1,7 +1,7 @@
 """Rewrites template questions the way a person would ask them.
 
 An LLM writes each paraphrase, and code checks that it kept every number, month,
-place and state of the template and added no state. A paraphrase that fails the check
+place and state of the template and added no state or number. A paraphrase that fails the check
 is asked for once more, then the template is kept. Paraphrases are cached in a JSON
 file in the repository, so a rerun repeats them without a request.
 """
@@ -72,8 +72,14 @@ def missing_terms(
     """What the paraphrase lost or added. Empty means it passes."""
     problems = []
     kept = normalize(paraphrase)
-    for number in sorted(set(re.findall(r"\d+", template)) - set(re.findall(r"\d+", paraphrase))):
+    template_numbers = set(re.findall(r"\d+", template))
+    paraphrase_numbers = set(re.findall(r"\d+", paraphrase))
+    for number in sorted(template_numbers - paraphrase_numbers):
         problems.append(f"number {number}")
+    for number in sorted(
+        paraphrase_numbers - template_numbers - _implied_numbers(template, places)
+    ):
+        problems.append(f"added number {number}")
     for month in MONTHS:
         if _has_word(normalize(template), normalize(month)) and not _has_word(
             kept, normalize(month)
@@ -88,6 +94,17 @@ def missing_terms(
     for state in sorted(template_states - _states_in(paraphrase, states)):
         problems.append(f"state {state}")
     return problems
+
+
+def _implied_numbers(template: str, places: Sequence[str]) -> set[str]:
+    """Numbers a faithful rewrite may add: the year before a year the template compares
+    with "o ano anterior", and how many places it compares."""
+    implied = set()
+    if "ano anterior" in normalize(template):
+        implied |= {str(int(year) - 1) for year in re.findall(r"\b\d{4}\b", template)}
+    if len(places) > 1:
+        implied.add(str(len(places)))
+    return implied
 
 
 def _has_word(text: str, word: str) -> bool:

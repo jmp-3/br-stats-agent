@@ -3,7 +3,7 @@
 This evals module measures the search against a fixed set of queries with known
 answers, and generates the benchmark questions the agent will be scored on.
 
-`load_cases` reads `benchmark/retrieval.yaml`. `evaluate` sends each query through a
+`load_cases` reads `retrieval.yaml`, which ships with the package. `evaluate` sends each query through a
 `Searcher` in each search mode, and `markdown_table` prints recall@5 and top-1
 accuracy per mode. `bsa eval retrieval` runs all of it.
 
@@ -16,6 +16,7 @@ evals module is structured in the following way:
     ├── paraphrase.py
     ├── questions.py
     ├── retrieval.py
+    ├── retrieval.yaml
     ├── wording.py
     └── README.md
 
@@ -61,7 +62,7 @@ Classes and functions:
 
 ## Retrieval set
 
-`benchmark/retrieval.yaml` holds 80 queries. Each lists every document that answers
+`retrieval.yaml` holds 80 queries. Each lists every document that answers
 it, because several can: a question about a city's population fits the Census table
 and the estimates table. A case counts as found when any of them is in the top 5.
 
@@ -137,7 +138,8 @@ Every expected number is computed in code with `Decimal`:
   which matches the published figure.
 
 A combination SIDRA rejects is drawn again, and so is one with a missing value, a
-tie for first place or a repeated question. Values are fetched without the response
+tie for first place or a repeated question. A ranking for the highest place accepts
+"-", which SIDRA uses for zero, and no other marker. Values are fetched without the response
 cache, so `retrieved_on` is the day they were read.
 
 Each line of the file holds:
@@ -161,6 +163,8 @@ terse or formal. The template text fixes the style.
 - every number of the template is still there, in digits.
 - every month, place and state is still there.
 - no state was added, so an ambiguous name stays ambiguous.
+- no number was added, except the year before one the template compares with "o ano
+  anterior", and the count of places compared ("qual dos 2").
 
 A rewrite that fails is asked for once more, with the reason. If that fails too, the
 question keeps its template text. `template_question` always holds the template.
