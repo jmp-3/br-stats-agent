@@ -43,8 +43,9 @@ Classes and functions:
   `for_region(region)` builds one with its own boto3 client.
 - `index.build_index(pool, embedder, documents)`: writes the index and returns
   `IndexCounts` (documents, embedded, removed).
-- `hybrid.Searcher`: `search(query, *, mode, limit, include_discontinued=False)`
-  returns `SearchHit` objects, best first.
+- `hybrid.Searcher`: `search(query, *, mode, limit, include_discontinued=False,
+  scope_only=False)` returns `SearchHit` objects, best first. The agent searches with
+  `scope_only`, so tables it cannot query do not crowd out the ones it can.
 - `hybrid.reciprocal_rank_fusion(rankings, *, k=60)`: merges ranked lists.
 
 ## Documents

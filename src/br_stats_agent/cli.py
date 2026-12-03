@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import psycopg
 import typer
@@ -19,6 +19,7 @@ from psycopg_pool import PoolTimeout
 from rich.console import Console
 from rich.table import Table
 
+from br_stats_agent.agent.system import AgentSystem
 from br_stats_agent.bcb.olinda import OlindaClient
 from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
@@ -26,7 +27,7 @@ from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
 from br_stats_agent.evals.baseline import BedrockBaseline
 from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
-from br_stats_agent.evals.harness import load_results, run_once, write_results
+from br_stats_agent.evals.harness import Result, System, load_results, run_once, write_results
 from br_stats_agent.evals.judge import (
     BedrockVerdict,
     agreement,
@@ -42,6 +43,7 @@ from br_stats_agent.evals.paraphrase import BedrockChat, Paraphraser, StateName
 from br_stats_agent.evals.questions import (
     DEFAULT_OUTPUT,
     QUESTIONS_DIR,
+    GeneratedQuestion,
     GenerationError,
     QuestionGenerator,
     category_counts,
@@ -545,42 +547,86 @@ def eval_run(
     limit: Annotated[
         int | None, typer.Option(min=1, help="Only the first N questions, for a quick check")
     ] = None,
+    system_name: Annotated[
+        Literal["baseline", "agent"], typer.Option("--system", help="baseline or agent")
+    ] = "baseline",
     model: Annotated[str | None, typer.Option(help="Bedrock model id")] = None,
 ) -> None:
-    """Run the baseline over a question set and write its results and report."""
+    """Run the baseline or the agent over a question set and write its results and report."""
     path = QUESTIONS_DIR / f"{question_set}.jsonl"
     if not path.exists():
         raise typer.BadParameter(f"no question set {path}")
     questions = load_questions(path)[:limit]
     settings = get_settings()
-    model_id = model or settings.baseline_model
-    system = BedrockBaseline.for_region(settings.llm_region, model_id)
-    folder = RUNS_DIR / f"{date.today().isoformat()}-baseline-{question_set}"
+    if system_name == "agent":
+        if model:
+            settings = settings.model_copy(update={"agent_model": model})
+        model_id = settings.agent_model
+    else:
+        model_id = model or settings.baseline_model
+    folder = RUNS_DIR / f"{date.today().isoformat()}-{system_name}-{question_set}"
 
     async def run() -> None:
-        results = []
-        for number in range(1, runs + 1):
-            results += await run_once(
-                system,
-                questions,
-                run=number,
-                concurrency=concurrency,
-                progress=lambda done, total: (
-                    errors.print(f"[dim]run {number}: {done} of {total}[/dim]")
-                    if done % 20 == 0 or done == total
-                    else None
-                ),
-            )
+        async with AsyncExitStack() as stack:
+            if system_name == "agent":
+                system: System = await stack.enter_async_context(AgentSystem(settings))
+            else:
+                system = BedrockBaseline.for_region(settings.llm_region, model_id)
+            results = await _run_set(system, questions, runs, concurrency)
         write_results(results, folder / "results.jsonl")
         report = markdown(
             results,
-            title=f"Baseline on the {question_set} set",
+            title=f"{system_name.capitalize()} on the {question_set} set",
             details=[f"model: `{model_id}`", f"run on {date.today().isoformat()}"],
         )
         report += "\n## Wrong answers, first run\n\n" + failures(results)
         (folder / "report.md").write_text(report, encoding="utf-8")
         console.print(report.split("\n## Wrong")[0], markup=False)
         console.print(f"wrote {folder}")
+
+    _run(run())
+
+
+async def _run_set(
+    system: System, questions: list[GeneratedQuestion], runs: int, concurrency: int
+) -> list[Result]:
+    results: list[Result] = []
+    for number in range(1, runs + 1):
+        results += await run_once(
+            system,
+            questions,
+            run=number,
+            concurrency=concurrency,
+            progress=lambda done, total: (
+                errors.print(f"[dim]run {number}: {done} of {total}[/dim]")
+                if done % 20 == 0 or done == total
+                else None
+            ),
+        )
+    return results
+
+
+@app.command("ask")
+def ask(
+    question: Annotated[str, typer.Argument(help="A question in Portuguese")],
+    show_steps: Annotated[
+        bool, typer.Option("--steps", help="Show the route, the plan and the facts")
+    ] = False,
+) -> None:
+    """Ask the agent one question."""
+
+    async def run() -> None:
+        async with AgentSystem(get_settings()) as agent:
+            state = await agent.run(question)
+        if show_steps:
+            console.print(f"[dim]route: {state.get('destination')}[/dim]")
+            if "plan" in state:
+                console.print(f"[dim]plan: {state['plan'].model_dump(exclude_none=True)}[/dim]")
+            for fact in state.get("facts", []):
+                console.print(f"[dim]fact: {fact.label} = {fact.value} {fact.unit}[/dim]")
+        console.print(f"[bold]{state['behavior']}[/bold]: {state['text']}", markup=True)
+        if "source" in state:
+            console.print(f"[dim]{state['source']}[/dim]")
 
     _run(run())
 

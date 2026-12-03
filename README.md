@@ -24,6 +24,9 @@ uv run bsa db init          # applies the schema
 ## Run
 
 ```bash
+# Ask the agent; --steps shows the route, the plan and the computed facts
+uv run bsa ask "Qual era a taxa de desocupação em Pernambuco no 2º trimestre de 2025?" --steps
+
 # Population of Campinas in the 2022 Census
 uv run bsa values --table 4709 --level n6 --locations 3509502 --variables 93 --periods 2022
 
@@ -60,8 +63,9 @@ uv run bsa eval generate --count 400 --seed 0
 # The development, test and CI sets, and a sheet of 50 questions to check by hand
 uv run bsa eval split --seed 0
 
-# The baseline over the development set, 3 times, into benchmark/runs/
+# The baseline over the development set, 3 times, then the agent, into benchmark/runs/
 uv run bsa eval run --set dev --runs 3
+uv run bsa eval run --set dev --system agent
 
 # Judge the faithfulness of the first run, then sample 30 replies to label by hand
 # and measure how often the judge agrees
@@ -100,8 +104,10 @@ asyncio.run(main())
 `src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
 and classifications. `src/br_stats_agent/bcb/README.md` covers SGS windows and Focus
 dates. `src/br_stats_agent/search/README.md` covers the index and the search modes,
-and `src/br_stats_agent/evals/README.md` the retrieval set, its results and how the
-benchmark questions are made. `benchmark/README.md` is the card of the question dataset.
+`src/br_stats_agent/evals/README.md` the retrieval set, its results, how the benchmark
+questions are made and how replies are scored, and `src/br_stats_agent/agent/README.md`
+the agent graph and its results. `benchmark/README.md` is the card of the question
+dataset.
 
 ## Checks
 
@@ -144,6 +150,15 @@ src/br_stats_agent/
   scope.py           typed loader for scope.yaml
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
+  agent/
+    README.md        the graph, its nodes and its results
+    llm.py           model access through init_chat_model and Bedrock
+    plan.py          the route and the query plan the model fills
+    catalog.py       table metadata and places, read from Postgres
+    compute.py       every number, in pandas
+    format.py        numbers in Brazilian style
+    graph.py         the LangGraph graph and its prompts
+    system.py        the agent as a harness system
   search/
     README.md        documents, search modes, discontinued tables
     documents.py     one text per table, series and Focus indicator
@@ -187,6 +202,7 @@ scripts/             fixture recording
 tests/               suite and fixtures
 ```
 
-The data layer, the ingestion and the search are implemented.
+The data layer, the ingestion, the search, the evaluation and the agent core are
+implemented.
 `src/br_stats_agent/README.md` lists the layers above them. Outside the package, a
 `Dockerfile` and `infra/` (the Terraform deployment to AWS) are still to come.
