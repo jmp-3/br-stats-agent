@@ -24,11 +24,14 @@ from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
+from br_stats_agent.evals.baseline import BedrockBaseline
 from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
+from br_stats_agent.evals.harness import run_once, write_results
 from br_stats_agent.evals.measures import CATEGORIES
 from br_stats_agent.evals.paraphrase import BedrockChat, Paraphraser, StateName
 from br_stats_agent.evals.questions import (
     DEFAULT_OUTPUT,
+    QUESTIONS_DIR,
     GenerationError,
     QuestionGenerator,
     category_counts,
@@ -37,6 +40,7 @@ from br_stats_agent.evals.questions import (
     load_questions,
     write_jsonl,
 )
+from br_stats_agent.evals.report import failures, markdown
 from br_stats_agent.evals.retrieval import (
     DEFAULT_CASES,
     evaluate,
@@ -516,6 +520,59 @@ def eval_split(
     output.add_row("total", str(len(halves.dev)), str(len(halves.test)), str(len(ci)))
     console.print(output)
     console.print(f"wrote dev.jsonl, test.jsonl, ci.jsonl and review.csv to {folder}")
+
+
+RUNS_DIR = QUESTIONS_DIR.parent / "runs"
+
+
+@eval_app.command("run")
+def eval_run(
+    question_set: Annotated[
+        str, typer.Option("--set", help="dev, test, ci or all, from benchmark/questions")
+    ] = "dev",
+    runs: Annotated[int, typer.Option(min=1, help="How many times to run the set")] = 1,
+    concurrency: Annotated[int, typer.Option(min=1, help="Questions in flight at once")] = 4,
+    limit: Annotated[
+        int | None, typer.Option(min=1, help="Only the first N questions, for a quick check")
+    ] = None,
+    model: Annotated[str | None, typer.Option(help="Bedrock model id")] = None,
+) -> None:
+    """Run the baseline over a question set and write its results and report."""
+    path = QUESTIONS_DIR / f"{question_set}.jsonl"
+    if not path.exists():
+        raise typer.BadParameter(f"no question set {path}")
+    questions = load_questions(path)[:limit]
+    settings = get_settings()
+    model_id = model or settings.baseline_model
+    system = BedrockBaseline.for_region(settings.llm_region, model_id)
+    folder = RUNS_DIR / f"{date.today().isoformat()}-baseline-{question_set}"
+
+    async def run() -> None:
+        results = []
+        for number in range(1, runs + 1):
+            results += await run_once(
+                system,
+                questions,
+                run=number,
+                concurrency=concurrency,
+                progress=lambda done, total: (
+                    errors.print(f"[dim]run {number}: {done} of {total}[/dim]")
+                    if done % 20 == 0 or done == total
+                    else None
+                ),
+            )
+        write_results(results, folder / "results.jsonl")
+        report = markdown(
+            results,
+            title=f"Baseline on the {question_set} set",
+            details=[f"model: `{model_id}`", f"run on {date.today().isoformat()}"],
+        )
+        report += "\n## Wrong answers, first run\n\n" + failures(results)
+        (folder / "report.md").write_text(report, encoding="utf-8")
+        console.print(report.split("\n## Wrong")[0], markup=False)
+        console.print(f"wrote {folder}")
+
+    _run(run())
 
 
 def _shown(value: object) -> str:
