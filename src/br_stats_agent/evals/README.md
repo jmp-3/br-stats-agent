@@ -90,38 +90,41 @@ Classes and functions:
 
 ## Retrieval set
 
-`retrieval.yaml` holds 80 queries. Each lists every document that answers
+`retrieval.yaml` holds 96 queries. Each lists every document that answers
 it, because several can: a question about a city's population fits the Census table
 and the estimates table. A case counts as found when any of them is in the top 5.
 
-A query that a scope table answers lists only the scope tables, because the agent
-needs a table it can query. A query outside the scope lists the current catalogue
+A query that a scope table answers lists only the scope tables that answer it,
+because the agent needs a table it can query. A query outside the scope lists the current catalogue
 tables that answer it.
 
 | Queries | Cover |
 |---|---|
-| 60 | every scope table, SGS series and Focus indicator, including terse ones such as "soja mt" or "IPCA acum 12m" |
-| 20 | topics outside the scope, such as cattle herds, coffee, the INPC and industrial production |
+| 60 | the first 8 scope tables, the SGS series and the Focus indicators, including terse ones such as "soja mt" or "IPCA acum 12m" |
+| 25 | the other scope surveys: livestock, crops, prices, industry, retail, services and GDP |
+| 11 | topics outside the scope, such as life expectancy, construction costs and household spending |
 
 ## Results
 
-On 1 December 2026, with Titan v2 over 9,359 documents:
+With Titan v2 over 9,359 documents:
 
-| Method | Recall@5 | Top-1 |
+| Method | 8 scope tables, 80 queries | 171 scope tables, 96 queries |
 |---|---|---|
-| vector | 57.5% | 41.2% |
-| text | 71.2% | 41.2% |
-| hybrid | 86.2% | 60.0% |
+| vector | 57.5% / 41.2% | 65.6% / 42.7% |
+| text | 71.2% / 41.2% | 57.3% / 34.4% |
+| hybrid | 86.2% / 60.0% | 84.4% / 53.1% |
 
-Hybrid search is the method used. Leaving out discontinued tables raised its recall@5
-by about 5 points and its top-1 by about 7.
+Each cell is recall@5 / top-1. Hybrid search is the method used. Leaving out
+discontinued tables raised its recall@5 by about 5 points and its top-1 by about 7.
 
-The 11 misses left were checked by hand, and none is a labelling error:
+The wider scope makes the search harder: 171 tables now have full documents, and
+they compete with one another. Of the 15 misses with 171 tables:
+- the GDP tables lose to the PNAD income tables. Their titles never say "PIB"
+  ("Valores a preços correntes"), and the PNAD documents are four times longer and
+  repeat "trimestre" and "em relação ao trimestre anterior".
 - place names and years pull in unrelated tables: "pib petrolina" finds a table on
   pollinators.
 - a word with two meanings misleads it: "rendimento" is both crop yield and income.
-- a broad survey with many similar tables crowds out the one asked for: transport
-  tables rank above the services volume index.
 
 The set was also used to choose the discontinued filter and the "IPCA-15" rule, so
 these numbers flatter the search a little.
