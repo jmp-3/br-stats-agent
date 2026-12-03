@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from typer.testing import CliRunner
 
@@ -39,4 +41,10 @@ def test_sgs_refuses_inconsistent_options_before_any_request(
     result = CliRunner().invoke(app, ["sgs", "1", *arguments])
 
     assert result.exit_code == 2
-    assert message in result.output
+    assert message in _plain(result.output)
+
+
+def _plain(output: str) -> str:
+    """The error text without the colors and box Typer adds, which it forces on in CI."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", text).split())
