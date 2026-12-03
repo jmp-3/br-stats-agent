@@ -60,6 +60,25 @@ async def test_titan_asks_for_normalized_vectors_of_the_schema_width() -> None:
     assert stub.bodies[0] == {"inputText": "população", "dimensions": DIMENSIONS, "normalize": True}
 
 
+async def test_a_model_that_returns_another_width_is_refused() -> None:
+    class _Titan1Stub(_StubBedrock):
+        def invoke_model(self, *, modelId: str, body: str) -> dict[str, Any]:
+            payload = json.dumps({"embedding": [0.5] * 1536})
+            return {"body": io.BytesIO(payload.encode())}
+
+    embedder = TitanEmbedder(_Titan1Stub(), "amazon.titan-embed-text-v1")  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="returned 1536 dimensions"):
+        await embedder.embed(["IPCA"])
+
+
+async def test_a_limit_below_one_is_refused() -> None:
+    searcher = Searcher(None, WordHashEmbedder())  # type: ignore[arg-type]
+
+    with pytest.raises(ValueError, match="limit must be at least 1"):
+        await searcher.search("IPCA", limit=0)
+
+
 DOCUMENTS = [
     catalogue_document(4709, "Censo Demográfico", "População residente"),
     catalogue_document(3939, "Pesquisa da Pecuária Municipal", "Efetivo dos rebanhos"),

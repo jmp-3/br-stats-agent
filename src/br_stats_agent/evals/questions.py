@@ -291,6 +291,8 @@ async def load_catalog(
 
 def category_counts(total: int, shares: Mapping[Category, int] = SHARES) -> dict[Category, int]:
     """Split `total` by the shares, giving the remainder to the largest fractions."""
+    if total < 0:
+        raise ValueError(f"cannot make {total} questions")
     whole = sum(shares.values())
     exact = {category: total * share / whole for category, share in shares.items()}
     counts = {category: int(value) for category, value in exact.items()}
@@ -535,11 +537,13 @@ class QuestionGenerator:
         rows = await self._fetch(query)
         observations = [o for o in (self._observation(row, level, period) for row in rows) if o]
         highest = self._rng.random() < 0.7
-        if not highest and len(observations) < len(rows):
-            # A marker such as "-" can stand for zero, so the lowest place is unknown.
+        # "-" is zero or rounded to zero, so it can lose the highest place but may hold
+        # the lowest. Any other marker hides a value that could hold either.
+        zeros = sum(row.value is None and row.raw_value.strip() == "-" for row in rows)
+        if len(observations) + (zeros if highest else 0) < len(rows):
             return None
         winner = top(observations, highest=highest)
-        if winner is None or winner.place is None:
+        if winner is None or winner.place is None or (zeros and winner.value <= 0):
             return None
         place = self._catalog.place(level, winner.place.code)
         if place is None:

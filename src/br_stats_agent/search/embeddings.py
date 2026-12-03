@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 TITAN_V2 = "amazon.titan-embed-text-v2:0"
 
-# The width of search_document.embedding in db/schema.sql.
+# The width of search_document.embedding in schema.sql.
 DIMENSIONS = 1024
 
 
@@ -52,4 +52,8 @@ class TitanEmbedder:
         body = json.dumps({"inputText": text, "dimensions": DIMENSIONS, "normalize": True})
         response = self._client.invoke_model(modelId=self.model, body=body)
         embedding: list[float] = json.loads(response["body"].read())["embedding"]
+        if len(embedding) != DIMENSIONS:
+            raise ValueError(
+                f"{self.model} returned {len(embedding)} dimensions; the index holds {DIMENSIONS}"
+            )
         return embedding

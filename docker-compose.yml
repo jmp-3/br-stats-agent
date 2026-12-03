@@ -13,7 +13,7 @@ services:
       - db_data:/var/lib/postgresql/data
       # Applied once, when the volume is first created. `bsa db init` applies the
       # same file to an existing database.
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./src/br_stats_agent/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bsa -d bsa"]
       interval: 5s

@@ -131,7 +131,7 @@ def _parse_date(value: str) -> date:
 
 @db_app.command("init")
 def db_init() -> None:
-    """Apply db/schema.sql. Idempotent."""
+    """Apply the database schema. Idempotent."""
     settings = get_settings()
     asyncio.run(apply_schema(settings.database_url))
     console.print(f"[green]schema applied[/green] to {settings.database_url.split('@')[-1]}")
@@ -277,11 +277,17 @@ def sgs(
     code: Annotated[int, typer.Argument(help="SGS series code, e.g. 1 for the dollar (venda)")],
     start: Annotated[str | None, typer.Option(help="First day, YYYY-MM-DD")] = None,
     end: Annotated[str | None, typer.Option(help="Last day, YYYY-MM-DD. Defaults to today")] = None,
-    last: Annotated[int | None, typer.Option(help="The last N observations instead")] = None,
+    last: Annotated[int | None, typer.Option(min=1, help="The last N observations instead")] = None,
 ) -> None:
     """One Banco Central SGS series, by date range or the last N observations."""
     if (start is None) == (last is None):
         raise typer.BadParameter("give either --start or --last")
+    if last is not None and end is not None:
+        raise typer.BadParameter("--end goes with --start, not with --last")
+    first_day = _parse_date(start) if start is not None else None
+    last_day = _parse_date(end) if end is not None else date.today()
+    if first_day is not None and first_day > last_day:
+        raise typer.BadParameter(f"--start {first_day} is after the last day, {last_day}")
 
     async def run() -> None:
         settings = get_settings()
@@ -293,9 +299,8 @@ def sgs(
             if last is not None:
                 observations = await client.latest(code, last)
             else:
-                assert start is not None
-                last_day = _parse_date(end) if end is not None else date.today()
-                observations = await client.series(code, _parse_date(start), last_day)
+                assert first_day is not None
+                observations = await client.series(code, first_day, last_day)
         if not observations:
             console.print("[yellow]no observations in this range[/yellow]")
             return
@@ -351,7 +356,7 @@ def focus(
 def search(
     query: Annotated[str, typer.Argument(help="A question or keywords, in Portuguese")],
     mode: Annotated[Mode, typer.Option(help="vector, text or hybrid")] = "hybrid",
-    limit: Annotated[int, typer.Option(help="How many results")] = 10,
+    limit: Annotated[int, typer.Option(min=1, help="How many results")] = 10,
     include_discontinued: Annotated[
         bool, typer.Option("--all", help="Include discontinued tables")
     ] = False,
@@ -423,7 +428,7 @@ def eval_retrieval(
 
 @eval_app.command("generate")
 def eval_generate(
-    count: Annotated[int, typer.Option(help="How many questions")] = 400,
+    count: Annotated[int, typer.Option(min=1, help="How many questions")] = 400,
     seed: Annotated[
         int, typer.Option(help="Random seed; the same seed draws the same questions")
     ] = 0,
@@ -483,20 +488,22 @@ def eval_generate(
 def eval_split(
     source: Annotated[Path, typer.Option(help="The generated questions")] = DEFAULT_OUTPUT,
     seed: Annotated[int, typer.Option(help="Random seed of the split and the samples")] = 0,
-    ci_per_category: Annotated[int, typer.Option(help="CI questions per category")] = 5,
-    review: Annotated[int, typer.Option(help="Questions in the hand-check sheet")] = 50,
+    ci_per_category: Annotated[int, typer.Option(min=1, help="CI questions per category")] = 5,
+    review: Annotated[int, typer.Option(min=1, help="Questions in the hand-check sheet")] = 50,
 ) -> None:
     """Split the questions into dev and test, take the CI set from dev, write a review sheet."""
     questions = load_questions(source)
     halves = split(questions, seed=seed)
-    ci = ci_subset(halves.dev, per_category=ci_per_category, seed=seed)
+    try:
+        ci = ci_subset(halves.dev, per_category=ci_per_category, seed=seed)
+        sheet = review_sheet(questions, count=review, seed=seed)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     folder = source.parent
     write_jsonl(halves.dev, folder / "dev.jsonl")
     write_jsonl(halves.test, folder / "test.jsonl")
     write_jsonl(ci, folder / "ci.jsonl")
-    (folder / "review.csv").write_text(
-        review_sheet(questions, count=review, seed=seed), encoding="utf-8"
-    )
+    (folder / "review.csv").write_text(sheet, encoding="utf-8")
     output = Table("category", "dev", "test", "ci")
     for category in CATEGORIES:
         output.add_row(

@@ -51,6 +51,25 @@ def test_the_word_para_is_not_the_state_of_para() -> None:
     assert missing_terms(template, "E no Pará, o IPCA de 2025?", [], STATES) == ["added state PA"]
 
 
+def test_an_added_number_is_caught() -> None:
+    template = "Qual era a população residente estimada de Pernambuco em 2020?"
+    paraphrase = "Qual era a população de Pernambuco em 2020 e em 2019?"
+    assert missing_terms(template, paraphrase, ["Pernambuco"], STATES) == ["added number 2019"]
+
+
+def test_the_previous_year_and_the_count_of_places_may_be_added() -> None:
+    year_on_year = (
+        "Qual era a variação do PIB em relação ao mesmo trimestre do ano anterior "
+        "no 2º trimestre de 2021?"
+    )
+    spelled_out = "Qual foi a variação do PIB no 2º trimestre de 2021 frente ao de 2020?"
+    assert missing_terms(year_on_year, spelled_out, [], STATES) == []
+
+    pair = "A taxa de desocupação em 2024 foi maior na Bahia ou em Pernambuco?"
+    counted = "Em qual dos 2 estados o desemprego foi maior em 2024, Bahia ou Pernambuco?"
+    assert missing_terms(pair, counted, ["Bahia", "Pernambuco"], STATES) == []
+
+
 def test_the_style_depends_only_on_the_template() -> None:
     assert style_for("Qual era o IPCA?") == style_for("Qual era o IPCA?")
 

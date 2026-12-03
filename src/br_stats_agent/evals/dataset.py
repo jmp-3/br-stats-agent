@@ -103,7 +103,10 @@ def _pick(
     queues = [rng.sample(items, len(items)) for _, items in sorted(by_source.items())]
     rng.shuffle(queues)
     picked: list[GeneratedQuestion] = []
-    while len(picked) < count and any(queues):
+    available = sum(len(queue) for queue in queues)
+    if count > available:
+        raise ValueError(f"{count} {category} questions asked for, {available} available")
+    while len(picked) < count:
         for queue in queues:
             if queue and len(picked) < count:
                 picked.append(queue.pop())

@@ -8,6 +8,8 @@ from collections import Counter
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from br_stats_agent.evals.dataset import ci_subset, facts, review_sheet, split
 from br_stats_agent.evals.measures import CATEGORIES, Category
 from br_stats_agent.evals.questions import GeneratedQuestion, Observation, PlaceRef
@@ -89,3 +91,8 @@ def test_the_review_sheet_spreads_its_rows_over_the_categories() -> None:
     assert set(counts) == set(CATEGORIES)
     assert sorted(counts.values()) == [1] * 6 + [2] * 2
     assert all(row["ok"] == "" for row in rows)
+
+
+def test_asking_for_more_questions_than_a_category_has_is_an_error() -> None:
+    with pytest.raises(ValueError, match="11 single_value questions asked for, 10 available"):
+        ci_subset(_questions(), per_category=11, seed=0)

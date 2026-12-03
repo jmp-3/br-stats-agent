@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from psycopg_pool import AsyncConnectionPool
 
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.db import apply_schema, open_pool
@@ -17,6 +18,18 @@ def test_cache_key_is_stable_and_url_specific() -> None:
 
     assert first == again
     assert first != other
+
+
+async def test_an_unreachable_database_is_a_cache_miss() -> None:
+    # Port 1 refuses connections.
+    pool = AsyncConnectionPool("postgresql://bsa:bsa@127.0.0.1:1/bsa", open=False, timeout=0.3)
+    await pool.open(wait=False)
+    try:
+        cache = PostgresResponseCache(pool, ttl_seconds=60)
+        assert await cache.get("key") is None
+        await cache.set("key", "https://example.invalid/values", [{"V": "1"}])
+    finally:
+        await pool.close()
 
 
 @pytest.mark.integration

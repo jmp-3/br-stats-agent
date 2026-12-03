@@ -36,6 +36,14 @@ def test_a_scope_table_adds_its_variables_and_categories() -> None:
     assert "Periodicidade: anual" in document.content
 
 
+def test_a_discontinued_scope_table_is_marked() -> None:
+    table = TableMetadata.model_validate(load_fixture("agregados_metadata_1612.json"))
+    ended = table.model_copy(update={"name": f"{table.name} (série encerrada em 2019)"})
+
+    assert not scope_table_document("PAM", table).discontinued
+    assert scope_table_document("PAM", ended).discontinued
+
+
 def test_the_stored_metadata_rebuilds_the_same_document() -> None:
     # load_documents reads the metadata back from the JSON that ingestion stored.
     table = TableMetadata.model_validate(load_fixture("agregados_metadata_1612.json"))

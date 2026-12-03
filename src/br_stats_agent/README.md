@@ -97,7 +97,7 @@ Files:
   Postgres the same way and a new database is initialized from one idempotent file. It defines the function `open_pool(database_url, *, min_size=1, max_size=8)`,
   which returns an unopened psycopg `AsyncConnectionPool`, and the async function
   `apply_schema(database_url)`, which
-  runs `db/schema.sql` over an autocommit connection.
+  runs `schema.sql`, which ships with the package, over an autocommit connection.
 - `text.py`: defines when two names are equal, so
   "sao paulo" finds São Paulo regardless of accents, case or spacing. It defines the function `normalize(value)`, which applies Unicode NFKD decomposition, drops
   the combining marks, collapses whitespace with a regex and casefolds the result,

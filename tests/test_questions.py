@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -55,6 +56,8 @@ def test_counts_follow_the_category_shares() -> None:
         "out_of_scope": 40,
     }
     assert sum(category_counts(57).values()) == 57
+    with pytest.raises(ValueError):
+        category_counts(-1)
 
 
 def test_periods_and_days_are_worded_in_portuguese() -> None:
@@ -241,7 +244,23 @@ class FakeSidra:
         ]
 
 
+class MarkedSidra(FakeSidra):
+    """Publishes `marker` instead of the first place's number in every answer."""
+
+    def __init__(self, marker: str) -> None:
+        super().__init__()
+        self.marker = marker
+
+    async def values(self, query: SidraQuery, *, use_cache: bool = True) -> list[SidraRow]:
+        rows = await super().values(query, use_cache=use_cache)
+        if rows:
+            rows[0] = replace(rows[0], value=None, raw_value=self.marker, missing_reason="")
+        return rows
+
+
 class FakeSgs:
+    """Answers only on weekdays, as a series published on business days does."""
+
     async def series(
         self, code: int, start: date, end: date, *, use_cache: bool = True
     ) -> list[SgsObservation]:
@@ -356,7 +375,7 @@ async def test_no_question_names_a_municipality_whose_name_is_ambiguous() -> Non
     assert all("Bom Jesus" not in question.question for question in questions)
 
 
-async def test_selic_questions_name_a_weekday_and_its_value() -> None:
+async def test_sgs_questions_name_a_day_the_series_has_a_value_for() -> None:
     questions = await _generator().generate({"single_value": 12})
     selic = [q for q in questions if q.documents[0] == "sgs:432"]
     assert selic
@@ -366,6 +385,17 @@ async def test_selic_questions_name_a_weekday_and_its_value() -> None:
         assert day_in(day) in question.question
         assert question.expected[0].value == Decimal("15")
         assert SELIC.first_day <= day <= TODAY - timedelta(days=7)
+
+
+async def test_a_zero_marker_allows_only_a_highest_ranking() -> None:
+    questions = await _generator(MarkedSidra("-")).generate({"ranking": 8})
+    assert len(questions) == 8
+    assert all(" maior " in q.question for q in questions)
+
+
+async def test_a_ranking_with_an_unknown_value_is_sampled_again() -> None:
+    with pytest.raises(GenerationError, match="no valid ranking question"):
+        await _generator(MarkedSidra("...")).generate({"ranking": 1})
 
 
 async def test_a_combination_sidra_rejects_is_sampled_again() -> None:

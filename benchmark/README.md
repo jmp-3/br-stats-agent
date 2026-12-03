@@ -15,8 +15,8 @@ The values were read from the IBGE and Banco Central APIs on 2 December 2026.
 | `questions/out_of_scope.yaml` | 40 | the hand-written out-of-scope questions |
 | `questions/paraphrases.json` | | the cached paraphrases |
 
-`retrieval.yaml` is a separate set: 80 search queries, each with the tables or series
-that answer it.
+The retrieval set is separate: 80 search queries, each with the tables or series that
+answer it, in `src/br_stats_agent/evals/retrieval.yaml`.
 
 ## Categories
 
@@ -49,7 +49,8 @@ answer with `Decimal`. `src/br_stats_agent/evals/README.md` describes the rules.
 
 Claude Haiku 4.5 rewrote each template question in one of four styles: plain
 (88), casual (93), terse (113) or formal (102). Code checked that each rewrite kept
-every number, month, place and state, and added no state. 4 questions failed twice
+every number, month, place and state, and added no state, and no number beyond the
+previous year or the count of places compared. 4 questions failed twice
 and keep the template text. Every line also holds `template_question`, the text
 before the rewrite.
 

@@ -1,9 +1,9 @@
 """Loads the SIDRA catalogue, the scope tables' metadata and every place into Postgres.
 
-Each step fetches everything first and then writes it in one transaction. A
-step upserts every row it fetched and deletes the rows the API no longer
-returns, so a rerun on a populated database ends in the same state as a run on
-an empty one.
+Each step fetches everything from the APIs, bypassing the response cache, and
+then writes it in one transaction. A step upserts every row it fetched and
+deletes the rows the API no longer returns, so a rerun on a populated database
+ends in the same state as a run on an empty one.
 """
 
 from __future__ import annotations
@@ -61,13 +61,13 @@ async def ingest_catalogue(
     I check each id against the catalogue before asking for its metadata,
     because Agregados answers an unknown id with the same HTTP 500 as an outage.
     """
-    surveys = await agregados.surveys()
+    surveys = await agregados.surveys(use_cache=False)
     catalogue_ids = {table.id for survey in surveys for table in survey.tables}
     unknown = sorted(set(table_ids) - catalogue_ids)
     if unknown:
         raise IngestError(f"tables not in the SIDRA catalogue: {unknown}")
 
-    detailed = [await agregados.metadata(table_id) for table_id in table_ids]
+    detailed = [await agregados.metadata(table_id, use_cache=False) for table_id in table_ids]
 
     survey_rows = [(survey.id, survey.name) for survey in surveys]
     table_rows = [
@@ -137,8 +137,8 @@ def _metadata_row(table: TableMetadata) -> tuple[object, ...]:
 
 async def ingest_places(pool: Pool, localidades: LocalidadesClient) -> PlaceCounts:
     """Store every state and every municipality with its normalized name."""
-    states = await localidades.states()
-    municipalities = await localidades.municipalities()
+    states = await localidades.states(use_cache=False)
+    municipalities = await localidades.municipalities(use_cache=False)
 
     state_rows = []
     for state in states:
