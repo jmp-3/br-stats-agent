@@ -11,8 +11,8 @@ does no arithmetic.
 
 Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
 access to Titan Text Embeddings v2 in us-east-1, which embeds the search index, and in
-us-east-2 to Claude Haiku 4.5, which paraphrases the benchmark questions, and to Amazon
-Nova 2 Lite, which answers them in the baseline.
+us-east-2 to Claude Haiku 4.5, which paraphrases the benchmark questions and judges the
+faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in the baseline.
 
 ```bash
 uv sync --all-groups
@@ -62,6 +62,12 @@ uv run bsa eval split --seed 0
 
 # The baseline over the development set, 3 times, into benchmark/runs/
 uv run bsa eval run --set dev --runs 3
+
+# Judge the faithfulness of the first run, then sample 30 replies to label by hand
+# and measure how often the judge agrees
+uv run bsa eval judge benchmark/runs/<run>
+uv run bsa eval label-sheet benchmark/runs/<run>
+uv run bsa eval agreement benchmark/runs/<run>/labels.csv
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
@@ -157,6 +163,7 @@ src/br_stats_agent/
     harness.py       runs a question set through a system
     report.py        the Markdown report of a run
     baseline.py      one LLM call per question, with no data
+    judge.py         an LLM judge of faithfulness, and its agreement with people
   bcb/
     README.md        SGS windows and Focus dates
     sgs.py           time series by SGS code

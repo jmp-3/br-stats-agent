@@ -2,7 +2,7 @@
 
 This evals module measures the search against a fixed set of queries with known
 answers, generates the benchmark questions the agent will be scored on, and scores a
-system's replies to them.
+system's replies to them, in code and with an LLM judge.
 
 `load_cases` reads `retrieval.yaml`, which ships with the package. `evaluate` sends each query through a
 `Searcher` in each search mode, and `markdown_table` prints recall@5 and top-1
@@ -22,6 +22,7 @@ evals module is structured in the following way:
     ├── harness.py
     ├── report.py
     ├── baseline.py
+    ├── judge.py
     ├── wording.py
     └── README.md
 
@@ -42,6 +43,8 @@ Files:
   records each reply with its score, latency, tokens and cost.
 - `report.py`: summarizes one or more runs as Markdown.
 - `baseline.py`: answers each question with one LLM call and no data.
+- `judge.py`: judges whether each claim in a reply is supported by its data, and
+  measures how often the judge agrees with human labels.
 
 Classes and functions:
 - `retrieval.RetrievalCase`: one query and the keys of every document that answers it.
@@ -79,6 +82,11 @@ Classes and functions:
 - `report.markdown(results, *, title)` and `report.failures(results)`.
 - `baseline.BedrockBaseline.for_region(region, model)`: the baseline, through the
   Bedrock Converse API.
+- `judge.judge_results(model, results, questions)` returns one `Judgment` per reply:
+  its `Claim`s and their `faithfulness`, the share supported. `judge.BedrockVerdict`
+  is the model, and `judge.evidence_for(question)` the true data of a question.
+- `judge.label_sheet(judgments, results, *, count, seed)` and `judge.agreement(sheet)`,
+  which returns the share of matching labels and Cohen's kappa.
 
 ## Retrieval set
 
@@ -246,6 +254,31 @@ values it has memorized or invented, names states that have no municipality of t
 name, and refuses a third of the questions it could answer, saying the data is not
 published.
 
+## Faithfulness
+
+Code checks the numbers but not the rest of a reply, where a system can add a source,
+a comparison or a trend that no data supports. Claude Haiku 4.5, on Bedrock, judges
+that part: it lists each factual claim in a reply and marks it supported when the
+data states it, rounded or in another unit allowed. The score of a reply is the share
+of its claims supported. A reply with no claims has no score.
+
+The data is what the system retrieved and computed, which it returns as `evidence`.
+The baseline retrieves nothing, so it is judged against the question's true values.
+
+`bsa eval judge` judges the first run of a folder, writes `judgments.jsonl` and adds a
+Faithfulness section to `report.md`.
+
+On the baseline's first run over the development set, 113 of 455 claims were
+supported, a mean faithfulness of 27.3%, for $0.48 of judging. Nova 2 Lite, the
+baseline's own model, judged the same replies at 40.1% for $0.15, but it passed wrong
+numbers as "close" and false claims that data was not published, so the judge is
+Claude, from another model family.
+
+`bsa eval label-sheet` samples 30 judged replies, spread over the categories, into
+`labels.csv`, one row per claim with an empty `human` column. `bsa eval agreement`
+reads it back and reports the share of claims where the judge and the person agree,
+and Cohen's kappa, which discounts the agreement two raters would reach by chance.
+
 ## Example Usage
 
 ```bash
@@ -253,6 +286,9 @@ uv run bsa eval retrieval --misses
 uv run bsa eval generate --count 400 --seed 0
 uv run bsa eval split --seed 0
 uv run bsa eval run --set dev --runs 3
+uv run bsa eval judge benchmark/runs/2026-12-03-baseline-dev
+uv run bsa eval label-sheet benchmark/runs/2026-12-03-baseline-dev
+uv run bsa eval agreement benchmark/runs/2026-12-03-baseline-dev/labels.csv
 ```
 
 ```python
