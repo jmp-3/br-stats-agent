@@ -1,0 +1,176 @@
+# br-stats-agent
+
+Answers questions in Portuguese about Brazilian official statistics (IBGE and
+Banco Central). An answer gives the number, its unit, period and place, the
+source table and a link, or says the data does not exist.
+
+I compute values, differences, rankings and accumulations in code. The model
+does no arithmetic.
+
+## Setup
+
+Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
+access to Titan Text Embeddings v2 in us-east-1, which embeds the search index, and to
+Claude Haiku 4.5 in us-east-2, which paraphrases the benchmark questions.
+
+```bash
+uv sync --all-groups
+cp .env.example .env
+docker compose up -d        # Postgres with pgvector, host port 5433
+uv run bsa db init          # applies db/schema.sql
+```
+
+## Run
+
+```bash
+# Population of Campinas in the 2022 Census
+uv run bsa values --table 4709 --level n6 --locations 3509502 --variables 93 --periods 2022
+
+# Variables, classifications and territorial levels of a table
+uv run bsa metadata 4709
+
+# A municipality by code, or every match for a name
+uv run bsa municipality 3509502
+uv run bsa municipality "Bom Jesus"
+
+# The dollar rate (SGS series 1, venda) over a range, or its last 5 days
+uv run bsa sgs 1 --start 2024-01-02 --end 2024-01-05
+uv run bsa sgs 1 --last 5
+
+# The Focus IPCA forecasts collected on 14 March 2025, one row per target year
+uv run bsa focus IPCA 2025-03-14
+
+# Load the SIDRA catalogue, the scope tables' metadata and every place into Postgres,
+# then build the search index
+uv run bsa ingest
+
+# Search the tables, series and Focus indicators: hybrid, vector or text
+uv run bsa search "taxa de desocupação em Pernambuco"
+uv run bsa search "dólar" --mode text
+uv run bsa search "produção física industrial" --all   # include discontinued tables
+
+# Recall@5 and top-1 accuracy of each search mode on benchmark/retrieval.yaml
+uv run bsa eval retrieval --misses
+
+# 400 questions in eight categories with their expected answers, fetched from the
+# APIs and paraphrased, into benchmark/questions/all.jsonl
+uv run bsa eval generate --count 400 --seed 0
+
+# The development, test and CI sets, and a sheet of 50 questions to check by hand
+uv run bsa eval split --seed 0
+```
+
+`bsa --help` lists the commands, `bsa values --help` the flags.
+
+## As a library
+
+```python
+import asyncio
+
+from br_stats_agent.http import JsonHttpClient
+from br_stats_agent.ibge.sidra import SidraClient, SidraQuery
+
+
+async def main() -> None:
+    query = SidraQuery(
+        table="4709",  # Census population
+        territorial_level="n6",  # n1=country, n3=state, n6=municipality
+        locations="3509502",  # Campinas, or "all"
+        variables=["93"],  # resident population
+        periods=["2022"],
+    )
+    async with JsonHttpClient("https://apisidra.ibge.gov.br") as http:
+        for row in await SidraClient(http).values(query):
+            print(row.value, row.unit)  # 1139047 Pessoas
+
+
+asyncio.run(main())
+```
+
+`src/br_stats_agent/ibge/README.md` covers tables, variables, territorial levels
+and classifications. `src/br_stats_agent/bcb/README.md` covers SGS windows and Focus
+dates. `src/br_stats_agent/search/README.md` covers the index and the search modes,
+and `src/br_stats_agent/evals/README.md` the retrieval set, its results and how the
+benchmark questions are made. `benchmark/README.md` is the card of the question dataset.
+
+## Checks
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+The suite needs no network. Tests marked `integration` need Postgres and are
+skipped unless `BSA_DATABASE_URL` is set:
+
+```bash
+export BSA_DATABASE_URL=postgresql://bsa:bsa@localhost:5433/bsa
+uv run pytest
+```
+
+API responses come from fixtures in `tests/fixtures`, recorded from the live
+APIs. To re-record them:
+
+```bash
+uv run python scripts/record_fixtures.py
+```
+
+Published values get revised, so a re-record can change a fixture and fail a
+test.
+
+## Layout
+
+```
+src/br_stats_agent/
+  README.md          the data layer, module by module
+  config.py          settings from the environment and .env
+  http.py            one async JSON client: timeouts, retries, caching
+  cache.py           Postgres-backed cache of raw API responses
+  db.py              connection pool, schema application
+  text.py            name normalization (accents, case, whitespace)
+  scope.yaml         the tables, series and indicators in version 1 scope
+  scope.py           typed loader for scope.yaml
+  ingest.py          loads the catalogue and places into Postgres
+  cli.py             the bsa command
+  search/
+    README.md        documents, search modes, discontinued tables
+    documents.py     one text per table, series and Focus indicator
+    embeddings.py    Titan v2 embeddings through Bedrock
+    index.py         writes documents and embeddings, re-embedding only changes
+    hybrid.py        vector, full-text and hybrid search
+  evals/
+    README.md        the retrieval set, its results and the question generator
+    retrieval.py     scores the search modes on the retrieval set
+    measures.py      what questions may ask of each table, series and indicator
+    wording.py       Portuguese wording of places, periods and dates
+    questions.py     samples questions and computes their expected answers
+    paraphrase.py    rewrites questions with an LLM and checks the rewrite
+    dataset.py       the development, test and CI split
+  bcb/
+    README.md        SGS windows and Focus dates
+    sgs.py           time series by SGS code
+    olinda.py        Focus market expectations
+  ibge/
+    README.md        the IBGE vocabulary and query shapes
+    sidra.py         /values queries and parsing
+    agregados.py     table metadata
+    localidades.py   states and municipalities
+db/schema.sql        the whole schema, idempotent
+benchmark/
+  retrieval.yaml     80 search queries with the documents that answer them
+  README.md          the dataset card
+  questions/
+    out_of_scope.yaml  40 hand-written questions the assistant must refuse
+    all.jsonl        400 generated questions with their expected answers
+    dev.jsonl        200 for development
+    test.jsonl       200 for the final measurement
+    ci.jsonl         40 from the development set, for the CI gate
+    paraphrases.json cached LLM paraphrases
+scripts/             fixture recording
+tests/               suite and fixtures
+```
+
+The data layer, the ingestion and the search are implemented.
+`src/br_stats_agent/README.md` lists the layers above them. Outside the package, a
+`Dockerfile` and `infra/` (the Terraform deployment to AWS) are still to come.

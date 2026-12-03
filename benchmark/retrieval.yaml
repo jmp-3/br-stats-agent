@@ -1,0 +1,190 @@
+# Retrieval set: a query and every document that answers it. Keys are
+# sidra:<table>, sgs:<series> or focus:<indicator>, as in search_document.
+#
+# A query that a scope table answers lists only the scope table(s), because
+# the agent must reach the table it can query. A query outside the scope lists
+# the current catalogue tables that answer it.
+
+# Censo Demográfico 2022
+- query: População de Campinas no Censo 2022
+  expected: [sidra:4709]
+- query: Quantos habitantes Belo Horizonte tinha no censo de 2022?
+  expected: [sidra:4709]
+- query: Taxa de crescimento geométrico da população de Manaus entre 2010 e 2022
+  expected: [sidra:4709]
+- query: Quanto a população de Fortaleza aumentou desde o censo de 2010?
+  expected: [sidra:4709]
+- query: quantos moram em curitiba segundo o ultimo censo
+  expected: [sidra:4709]
+
+# Estimativas de População
+- query: População estimada de Recife em 2024
+  expected: [sidra:6579]
+- query: Estimativa de população de Goiânia para 2025
+  expected: [sidra:6579]
+- query: Quantos habitantes tem Salvador hoje?
+  expected: [sidra:6579, sidra:4709]
+- query: qual a populacao do brasil
+  expected: [sidra:6579, sidra:4709]
+
+# IPCA
+- query: Quanto o IPCA acumulou em 2024?
+  expected: [sidra:1737]
+- query: Inflação oficial em 12 meses até março de 2025
+  expected: [sidra:1737]
+- query: Variação mensal do IPCA em outubro de 2025
+  expected: [sidra:1737]
+- query: Número-índice do IPCA com base em dezembro de 1993
+  expected: [sidra:1737]
+- query: inflaçao do mes passado
+  expected: [sidra:1737]
+- query: IPCA acum 12m
+  expected: [sidra:1737]
+
+# Contas Nacionais Trimestrais, volume
+- query: Quanto o PIB cresceu no 2º trimestre de 2025 em relação ao trimestre anterior?
+  expected: [sidra:5932]
+- query: Crescimento do PIB acumulado em quatro trimestres
+  expected: [sidra:5932]
+- query: Variação do PIB da agropecuária no primeiro trimestre de 2025
+  expected: [sidra:5932]
+- query: o pib cresceu quanto em 2024
+  expected: [sidra:5932]
+
+# Contas Nacionais Trimestrais, preços correntes
+- query: PIB do Brasil a preços correntes no 4º trimestre de 2024
+  expected: [sidra:1846]
+- query: Valor adicionado da indústria em milhões de reais no trimestre
+  expected: [sidra:1846]
+- query: Quanto foi o PIB nominal do Brasil no último trimestre?
+  expected: [sidra:1846]
+
+# PIB dos Municípios
+- query: Qual o PIB de Petrolina em 2021?
+  expected: [sidra:5938]
+- query: PIB municipal de São Paulo
+  expected: [sidra:5938]
+- query: Participação de Manaus no PIB do Amazonas
+  expected: [sidra:5938]
+- query: Valor adicionado bruto da agropecuária em Sorriso
+  expected: [sidra:5938]
+- query: Impostos sobre produtos no PIB de Campinas
+  expected: [sidra:5938]
+- query: pib petrolina
+  expected: [sidra:5938]
+
+# PNAD Contínua trimestral
+- query: Qual era a taxa de desocupação em Pernambuco no 2º trimestre de 2025?
+  expected: [sidra:4099]
+- query: Taxa de desemprego na Bahia
+  expected: [sidra:4099]
+- query: Taxa composta de subutilização da força de trabalho no Nordeste
+  expected: [sidra:4099]
+- query: Desemprego no Brasil no último trimestre
+  expected: [sidra:4099]
+- query: Taxa combinada de desocupação e subocupação por insuficiência de horas trabalhadas
+  expected: [sidra:4099]
+- query: ibge desemprego pernambuco 2025
+  expected: [sidra:4099]
+
+# Produção Agrícola Municipal, lavouras temporárias
+- query: Produção de soja em Sorriso em 2023
+  expected: [sidra:1612]
+- query: Área plantada de cana-de-açúcar em São Paulo
+  expected: [sidra:1612]
+- query: Rendimento médio da mandioca no Pará
+  expected: [sidra:1612]
+- query: Valor da produção de algodão em Mato Grosso
+  expected: [sidra:1612]
+- query: Quantas toneladas de arroz o Rio Grande do Sul colheu em 2024?
+  expected: [sidra:1612]
+- query: Área colhida de lavouras temporárias no Paraná
+  expected: [sidra:1612]
+- query: soja mt
+  expected: [sidra:1612]
+
+# SGS: dólar
+- query: Cotação do dólar hoje
+  expected: [sgs:1, sgs:10813]
+- query: Dólar de venda em 2 de janeiro de 2024
+  expected: [sgs:1]
+- query: Taxa de câmbio do dólar para compra
+  expected: [sgs:10813]
+- query: quanto estava o dolar em janeiro
+  expected: [sgs:1, sgs:10813]
+- query: dolar ptax
+  expected: [sgs:1, sgs:10813]
+
+# SGS: Selic
+- query: Meta da taxa Selic definida pelo Copom
+  expected: [sgs:432]
+- query: Qual é a Selic hoje?
+  expected: [sgs:432, sgs:11]
+- query: Taxa Selic diária
+  expected: [sgs:11]
+- query: Juros básicos da economia brasileira
+  expected: [sgs:432, sgs:11]
+- query: Quando o Copom subiu os juros pela última vez?
+  expected: [sgs:432]
+- query: selic meta copom
+  expected: [sgs:432]
+
+# Focus
+- query: Em março de 2025, qual IPCA o mercado esperava para 2025?
+  expected: [focus:IPCA]
+- query: Expectativa do mercado para a inflação de 2026
+  expected: [focus:IPCA]
+- query: Projeção do Focus para a Selic no fim de 2025
+  expected: [focus:Selic]
+- query: O que o mercado espera para o dólar no fim do ano?
+  expected: [focus:Câmbio]
+- query: Previsão de crescimento do PIB segundo o boletim Focus
+  expected: [focus:PIB Total]
+- query: Mediana das expectativas para o PIB de 2025
+  expected: [focus:PIB Total]
+- query: Expectativa de câmbio para 2026
+  expected: [focus:Câmbio]
+- query: o mercado acha que a selic vai cair?
+  expected: [focus:Selic]
+
+# Outside the scope
+- query: Inflação de alimentação e bebidas no IPCA de setembro
+  expected: [sidra:7060, sidra:1419]
+- query: Produção industrial cresceu quanto em agosto?
+  expected: [sidra:8885, sidra:8886, sidra:8887, sidra:8888, sidra:8889]
+- query: Volume de vendas no comércio varejista
+  expected: [sidra:8880, sidra:8881, sidra:8882, sidra:8883]
+- query: Volume de serviços no Brasil
+  expected: [sidra:5906, sidra:8163]
+- query: Tamanho do rebanho bovino em Mato Grosso
+  expected: [sidra:3939]
+- query: Produção de tilápia em piscicultura por município
+  expected: [sidra:3940]
+- query: Quantidade de ovos de galinha produzidos no trimestre
+  expected: [sidra:7524, sidra:6832]
+- query: Leite adquirido pela indústria no trimestre
+  expected: [sidra:1086, sidra:6830]
+- query: Número de bovinos abatidos
+  expected: [sidra:1092, sidra:6829]
+- query: Produção de café em Minas Gerais
+  expected: [sidra:1613, sidra:5457, sidra:1251]
+- query: Previsão da safra de soja deste ano
+  expected: [sidra:6588, sidra:7832]
+- query: Esperança de vida ao nascer no Brasil
+  expected: [sidra:7362, sidra:3825, sidra:1174]
+- query: INPC acumulado em 12 meses
+  expected: [sidra:1736, sidra:7063]
+- query: IPCA-15 de dezembro
+  expected: [sidra:3065, sidra:7062]
+- query: Custo médio do metro quadrado da construção civil
+  expected: [sidra:2296, sidra:6586]
+- query: Índice de preços ao produtor da indústria de transformação
+  expected: [sidra:6903, sidra:6904]
+- query: Taxa de investimento da economia
+  expected: [sidra:6727, sidra:1195]
+- query: Produção de madeira de eucalipto na silvicultura
+  expected: [sidra:291, sidra:5930]
+- query: Índice de Gini do rendimento domiciliar per capita
+  expected: [sidra:7435, sidra:10301]
+- query: Projeção da população brasileira para 2040
+  expected: [sidra:7358]

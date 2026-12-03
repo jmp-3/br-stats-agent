@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment and secrets
+.env
+.env.local
+*.pem
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+
+# Evaluation output. A report worth keeping is committed explicitly.
+runs/
+*.local.json
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# The hand-check sheet `bsa eval split` writes
+benchmark/questions/review.csv
