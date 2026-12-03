@@ -1,8 +1,9 @@
 """What the question generator may ask of each table and series, and how to say it.
 
-A measure is one variable of a scope table, or one SGS series, with the Portuguese noun
-a question uses for it. Most variables are left out on purpose: coefficients of
-variation and shares of a total make poor questions, and table 5938 alone has 46.
+A measure is one variable of a scope table, one SGS series or one Focus indicator, with
+the Portuguese noun a question uses for it. Most variables are left out on purpose:
+coefficients of variation and shares of a total make poor questions, and table 5938
+alone has 46.
 """
 
 from __future__ import annotations
@@ -12,16 +13,37 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
-Category = Literal["single_value", "comparison", "ranking", "change"]
-CATEGORIES: tuple[Category, ...] = ("single_value", "comparison", "ranking", "change")
+Category = Literal[
+    "single_value",
+    "comparison",
+    "ranking",
+    "change",
+    "focus",
+    "ambiguous_place",
+    "not_available",
+    "out_of_scope",
+]
+CATEGORIES: tuple[Category, ...] = (
+    "single_value",
+    "comparison",
+    "ranking",
+    "change",
+    "focus",
+    "ambiguous_place",
+    "not_available",
+    "out_of_scope",
+)
 
 # level: a quantity. A change is a difference in its unit and a percent change.
 # rate: already a percentage. A change or comparison is a difference in points.
 # index: a number index, asked about only as the change accumulated over a calendar year.
 Kind = Literal["level", "rate", "index"]
 
-_ALL: frozenset[Category] = frozenset(CATEGORIES)
-_SINGLE: frozenset[Category] = frozenset({"single_value"})
+_STANDARD: frozenset[Category] = frozenset({"single_value", "comparison", "ranking", "change"})
+
+
+def _categories(*names: Category) -> frozenset[Category]:
+    return frozenset(names)
 
 
 @dataclass(frozen=True)
@@ -30,7 +52,8 @@ class SidraMeasure:
 
     `noun` has no article and may hold "{category}", filled from `category_labels`.
     `levels` are the SIDRA level codes questions use. A comparison or ranking needs a
-    level below the country. `period_phrase` replaces the usual "em 2022" wording.
+    level below the country, and an ambiguous place needs municipalities.
+    `period_phrase` replaces the usual "em 2022" wording.
     """
 
     table: int
@@ -60,6 +83,15 @@ class SgsMeasure:
     first_day: date
 
 
+@dataclass(frozen=True)
+class FocusMeasure:
+    """One Focus indicator. `phrase` names the target, with "{year}" for the target year."""
+
+    indicator: str
+    phrase: str
+    unit: str
+
+
 SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
     SidraMeasure(
         4709,
@@ -67,7 +99,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "população residente",
         feminine=True,
         levels=("n3", "n6"),
-        categories=frozenset({"single_value", "comparison", "ranking"}),
+        categories=_categories("single_value", "comparison", "ranking", "ambiguous_place"),
         period_phrase="no Censo {year}",
     ),
     SidraMeasure(
@@ -76,7 +108,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "população residente estimada",
         feminine=True,
         levels=("n3", "n6"),
-        categories=_ALL,
+        categories=_STANDARD | {"ambiguous_place"},
     ),
     SidraMeasure(
         5938,
@@ -84,7 +116,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "PIB a preços correntes",
         feminine=False,
         levels=("n1", "n3", "n6"),
-        categories=_ALL,
+        categories=_STANDARD | {"ambiguous_place", "not_available"},
     ),
     SidraMeasure(
         4099,
@@ -92,7 +124,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "taxa de desocupação",
         feminine=True,
         levels=("n1", "n3"),
-        categories=_ALL,
+        categories=_STANDARD | {"not_available"},
         kind="rate",
     ),
     SidraMeasure(
@@ -101,7 +133,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "quantidade produzida de {category}",
         feminine=True,
         levels=("n1", "n3"),
-        categories=_ALL,
+        categories=_STANDARD | {"not_available"},
         classification=81,
         category_labels={
             2713: "soja",
@@ -120,7 +152,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "variação mensal do IPCA",
         feminine=True,
         levels=("n1",),
-        categories=_SINGLE,
+        categories=_categories("single_value", "not_available"),
         kind="rate",
     ),
     SidraMeasure(
@@ -129,7 +161,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "variação do IPCA acumulada em 12 meses",
         feminine=True,
         levels=("n1",),
-        categories=_SINGLE,
+        categories=_categories("single_value"),
         kind="rate",
     ),
     SidraMeasure(
@@ -138,7 +170,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "IPCA",
         feminine=False,
         levels=("n1",),
-        categories=frozenset({"change"}),
+        categories=_categories("change"),
         kind="index",
     ),
     SidraMeasure(
@@ -147,7 +179,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "variação {category} em relação ao mesmo trimestre do ano anterior",
         feminine=True,
         levels=("n1",),
-        categories=_SINGLE,
+        categories=_categories("single_value", "not_available"),
         kind="rate",
         classification=11255,
         category_labels={
@@ -163,7 +195,7 @@ SIDRA_MEASURES: tuple[SidraMeasure, ...] = (
         "PIB a preços correntes",
         feminine=False,
         levels=("n1",),
-        categories=frozenset({"single_value", "change"}),
+        categories=_categories("single_value", "change", "not_available"),
         classification=11255,
         category_labels={90707: "PIB a preços de mercado"},
     ),
@@ -185,4 +217,11 @@ SGS_MEASURES: tuple[SgsMeasure, ...] = (
         unit="R$/US$",
         first_day=date(2015, 1, 1),
     ),
+)
+
+FOCUS_MEASURES: tuple[FocusMeasure, ...] = (
+    FocusMeasure("IPCA", "o IPCA de {year}", unit="%"),
+    FocusMeasure("Selic", "a Selic no fim de {year}", unit="% a.a."),
+    FocusMeasure("Câmbio", "o dólar no fim de {year}", unit="R$/US$"),
+    FocusMeasure("PIB Total", "o crescimento do PIB em {year}", unit="%"),
 )

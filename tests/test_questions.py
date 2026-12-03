@@ -6,18 +6,31 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
+from br_stats_agent.bcb.olinda import AnnualExpectation
 from br_stats_agent.bcb.sgs import SgsObservation
-from br_stats_agent.evals.measures import SIDRA_MEASURES, Category, SgsMeasure, SidraMeasure
+from br_stats_agent.evals.measures import (
+    SIDRA_MEASURES,
+    Category,
+    FocusMeasure,
+    SgsMeasure,
+    SidraMeasure,
+)
 from br_stats_agent.evals.questions import (
     LEVEL_LABELS,
     Catalog,
     GeneratedQuestion,
+    GenerationError,
     Observation,
+    OutOfScopeCase,
     QuestionGenerator,
     category_counts,
     check_measures,
     load_questions,
+    next_periods,
     percent_change,
+    period_start,
     tidy,
     top,
     write_jsonl,
@@ -31,13 +44,17 @@ TODAY = date(2026, 12, 2)
 
 
 def test_counts_follow_the_category_shares() -> None:
-    assert category_counts(50) == {
-        "single_value": 17,
-        "comparison": 13,
-        "ranking": 8,
-        "change": 12,
+    assert category_counts(400) == {
+        "single_value": 80,
+        "comparison": 60,
+        "ranking": 40,
+        "change": 60,
+        "focus": 40,
+        "ambiguous_place": 40,
+        "not_available": 40,
+        "out_of_scope": 40,
     }
-    assert sum(category_counts(7).values()) == 7
+    assert sum(category_counts(57).values()) == 57
 
 
 def test_periods_and_days_are_worded_in_portuguese() -> None:
@@ -116,6 +133,7 @@ MUNICIPALITIES = (
     Place("n6", "2607901", "Jaboatão dos Guararapes", state="PE"),
     Place("n6", "2602902", "Bom Jesus", state="PE", ambiguous=True),
     Place("n6", "2927408", "Salvador", state="BA"),
+    Place("n6", "2904001", "Bom Jesus", state="BA", ambiguous=True),
     Place("n6", "2910800", "Feira de Santana", state="BA"),
     Place("n6", "3509502", "Campinas", state="SP"),
     Place("n6", "3543402", "Ribeirão Preto", state="SP"),
@@ -129,7 +147,7 @@ POPULATION = SidraMeasure(
     "população residente estimada",
     feminine=True,
     levels=("n3", "n6"),
-    categories=frozenset({"single_value", "comparison", "ranking", "change"}),
+    categories=frozenset({"single_value", "comparison", "ranking", "change", "ambiguous_place"}),
 )
 UNEMPLOYMENT = SidraMeasure(
     4099,
@@ -137,7 +155,7 @@ UNEMPLOYMENT = SidraMeasure(
     "taxa de desocupação",
     feminine=True,
     levels=("n1", "n3"),
-    categories=frozenset({"single_value", "comparison", "ranking", "change"}),
+    categories=frozenset({"single_value", "comparison", "ranking", "change", "not_available"}),
     kind="rate",
 )
 IPCA = SidraMeasure(
@@ -149,6 +167,11 @@ IPCA = SidraMeasure(
     categories=frozenset({"change"}),
     kind="index",
 )
+FOCUS_IPCA = FocusMeasure("IPCA", "o IPCA de {year}", unit="%")
+OUT_OF_SCOPE = [
+    OutOfScopeCase(question="Qual ação devo comprar?"),
+    OutOfScopeCase(question="Qual era o rebanho bovino de Goiás?", documents=["sidra:3939"]),
+]
 SELIC = SgsMeasure(
     432, "meta da taxa Selic", feminine=True, unit="% a.a.", first_day=date(2025, 1, 1)
 )
@@ -195,6 +218,7 @@ class FakeSidra:
             self.reject -= 1
             raise SidraError("bad query", status_code=400, detail="Período inválido")
         level = query.territorial_level
+        published = set(CATALOG.periods[int(query.table)])
         if query.locations.startswith("in n3 "):
             state = next(s for s in STATES if s.code == query.locations.split()[-1])
             codes = [m.code for m in MUNICIPALITIES if m.state == state.state]
@@ -213,6 +237,7 @@ class FakeSidra:
             )
             for code in codes
             for period in query.periods
+            if period in published
         ]
 
 
@@ -225,15 +250,40 @@ class FakeSgs:
         return [SgsObservation(start, Decimal("15.00"))]
 
 
+class FakeFocus:
+    """Base 0 and base 1 rows for the collection year and the next, with different medians."""
+
+    async def annual_expectations(
+        self, indicator: str, collection_date: date, *, use_cache: bool = True
+    ) -> list[AnnualExpectation]:
+        assert use_cache is False
+        return [
+            AnnualExpectation.model_validate(
+                {
+                    "Indicador": indicator,
+                    "Data": collection_date.isoformat(),
+                    "DataReferencia": collection_date.year + ahead,
+                    "Mediana": 4.5 + ahead + base / 10,
+                    "baseCalculo": base,
+                }
+            )
+            for ahead in (0, 1)
+            for base in (0, 1)
+        ]
+
+
 def _generator(sidra: FakeSidra | None = None, *, seed: int = 3) -> QuestionGenerator:
     return QuestionGenerator(
         CATALOG,
         sidra or FakeSidra(),
         FakeSgs(),
+        FakeFocus(),
         seed=seed,
         today=TODAY,
+        out_of_scope=OUT_OF_SCOPE,
         sidra_measures=(POPULATION, UNEMPLOYMENT, IPCA),
         sgs_measures=(SELIC,),
+        focus_measures=(FOCUS_IPCA,),
     )
 
 
@@ -246,7 +296,7 @@ async def test_the_same_seed_draws_the_same_questions() -> None:
     assert first == second
     assert len(first) == 20
     assert len({q.question for q in first}) == 20
-    assert [q.id for q in first[:2]] == ["std-001", "std-002"]
+    assert [q.id for q in first[:2]] == ["q-001", "q-002"]
 
 
 async def test_every_question_carries_its_answer_computed_from_the_observations() -> None:
@@ -262,11 +312,11 @@ async def test_every_question_carries_its_answer_computed_from_the_observations(
         if question.category == "ranking":
             assert question.expected_place is not None
             assert question.expected[0].value in (max(values), min(values))
-        if question.category == "change" and question.document == "sidra:6579":
+        if question.category == "change" and question.documents[0] == "sidra:6579":
             start, end = values
             assert expected["variação"].value == end - start
             assert expected["variação percentual"].value == percent_change(start, end)
-        if question.category == "change" and question.document == "sidra:4099":
+        if question.category == "change" and question.documents[0] == "sidra:4099":
             assert expected["variação"].unit == "p.p."
 
 
@@ -275,7 +325,7 @@ async def test_rate_comparisons_and_changes_are_in_points() -> None:
     rates = [
         q
         for q in questions
-        if q.document == "sidra:4099" and q.category in ("comparison", "change")
+        if q.documents[0] == "sidra:4099" and q.category in ("comparison", "change")
     ]
     assert rates
     for question in rates:
@@ -284,7 +334,7 @@ async def test_rate_comparisons_and_changes_are_in_points() -> None:
 
 async def test_the_ipca_is_accumulated_from_december_to_december() -> None:
     questions = await _generator().generate(COUNTS)
-    ipca = [q for q in questions if q.document == "sidra:1737"]
+    ipca = [q for q in questions if q.documents[0] == "sidra:1737"]
     assert ipca
     for question in ipca:
         assert question.question == "Quanto o IPCA acumulou em 2024?"
@@ -296,7 +346,7 @@ async def test_the_ipca_is_accumulated_from_december_to_december() -> None:
 async def test_quarters_are_compared_a_whole_number_of_years_apart() -> None:
     questions = await _generator(seed=5).generate({"change": 10})
     for question in questions:
-        if question.document == "sidra:4099":
+        if question.documents[0] == "sidra:4099":
             first, second = question.periods
             assert first[4:] == second[4:] and first < second
 
@@ -308,7 +358,7 @@ async def test_no_question_names_a_municipality_whose_name_is_ambiguous() -> Non
 
 async def test_selic_questions_name_a_weekday_and_its_value() -> None:
     questions = await _generator().generate({"single_value": 12})
-    selic = [q for q in questions if q.document == "sgs:432"]
+    selic = [q for q in questions if q.documents[0] == "sgs:432"]
     assert selic
     for question in selic:
         day = date.fromisoformat(question.periods[0])
@@ -336,5 +386,65 @@ async def test_questions_survive_a_round_trip_through_jsonl(tmp_path: Path) -> N
 
 async def test_each_category_takes_its_measures_in_turns() -> None:
     questions = await _generator().generate({"single_value": 6})
-    documents = [q.document for q in questions]
+    documents = [q.documents[0] for q in questions]
     assert {documents.count(d) for d in set(documents)} == {2}
+
+
+def test_periods_after_the_last_published_one() -> None:
+    assert next_periods("2023", "anual", 2) == ["2024", "2025"]
+    assert next_periods("202611", "mensal", 2) == ["202612", "202701"]
+    assert next_periods("202603", "trimestral", 2) == ["202604", "202701"]
+    assert period_start("202604", "trimestral") == date(2026, 10, 1)
+    assert period_start("202611", "mensal") == date(2026, 11, 1)
+
+
+async def test_focus_questions_use_the_base_0_median_of_the_collection_day() -> None:
+    questions = await _generator().generate({"focus": 6})
+    for question in questions:
+        day, year = date.fromisoformat(question.periods[0]), int(question.periods[1])
+        assert question.documents == ["focus:IPCA"]
+        assert day.weekday() < 5
+        assert year in (day.year, day.year + 1)
+        assert question.question.startswith(day_in(day).capitalize() + ",")
+        assert f"o IPCA de {year}" in question.question
+        assert question.expected[0].value == Decimal("4.5") + (year - day.year)
+        assert "Indicador%20eq%20'IPCA'" in question.queries[0]
+
+
+async def test_an_ambiguous_name_asks_for_clarification_with_every_candidate() -> None:
+    questions = await _generator().generate({"ambiguous_place": 2})
+    for question in questions:
+        assert question.behavior == "clarify"
+        assert "em Bom Jesus " in question.question
+        assert "(PE)" not in question.question and "(BA)" not in question.question
+        assert {c.name for c in question.candidates} == {"Bom Jesus (PE)", "Bom Jesus (BA)"}
+        assert {e.label for e in question.expected} == {"Bom Jesus (PE)", "Bom Jesus (BA)"}
+
+
+async def test_an_unpublished_period_is_refused_with_the_latest_one() -> None:
+    questions = await _generator().generate({"not_available": 4})
+    for question in questions:
+        assert question.behavior == "refuse"
+        assert question.latest_period == "202502"
+        assert question.periods[0] in ("202503", "202504")
+        assert question.observations[0].period == "202502"
+        assert question.expected[0].label == "2º trimestre de 2025"
+
+
+async def test_out_of_scope_questions_come_from_the_written_cases() -> None:
+    questions = await _generator().generate({"out_of_scope": 2})
+    assert {q.question for q in questions} == {case.question for case in OUT_OF_SCOPE}
+    for question in questions:
+        assert question.behavior == "refuse"
+        assert question.template_question == question.question
+        assert not question.expected
+    with pytest.raises(GenerationError, match="3 out-of-scope questions asked for, 2 written"):
+        await _generator().generate({"out_of_scope": 3})
+
+
+async def test_all_eight_categories_in_one_run() -> None:
+    counts = category_counts(20)
+    counts["out_of_scope"] = 2
+    questions = await _generator().generate(counts)
+    assert {q.category for q in questions} == set(counts)
+    assert {q.behavior for q in questions} == {"answer", "clarify", "refuse"}

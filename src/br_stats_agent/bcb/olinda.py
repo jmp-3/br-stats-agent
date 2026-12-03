@@ -51,6 +51,19 @@ def odata_query(params: dict[str, str]) -> str:
     return urlencode(params, quote_via=quote, safe="'")
 
 
+def annual_expectations_path(indicator: str, collection_date: date) -> str:
+    """The path of one indicator's annual expectations collected on one date."""
+    # Single quotes delimit an OData string literal and are escaped by doubling.
+    literal = indicator.replace("'", "''")
+    query = odata_query(
+        {
+            "$filter": f"Indicador eq '{literal}' and Data eq '{collection_date.isoformat()}'",
+            "$format": "json",
+        }
+    )
+    return f"{_EXPECTATIONS}/ExpectativasMercadoAnuais?{query}"
+
+
 class OlindaClient:
     """Reads the annual Focus expectations."""
 
@@ -66,16 +79,8 @@ class OlindaClient:
         "PIB Total". An unknown name and a day with no survey both return an
         empty list.
         """
-        # Single quotes delimit an OData string literal and are escaped by doubling.
-        literal = indicator.replace("'", "''")
-        query = odata_query(
-            {
-                "$filter": f"Indicador eq '{literal}' and Data eq '{collection_date.isoformat()}'",
-                "$format": "json",
-            }
-        )
         payload = await self._http.get_json(
-            f"{_EXPECTATIONS}/ExpectativasMercadoAnuais?{query}", use_cache=use_cache
+            annual_expectations_path(indicator, collection_date), use_cache=use_cache
         )
         if not isinstance(payload, dict) or not isinstance(payload.get("value"), list):
             raise ApiError(f"unexpected Olinda payload: {payload!r:.200}")

@@ -4,6 +4,10 @@ The generator samples a valid combination of table, variable, category, level, p
 and period from the ingested metadata, fetches the values from the API and computes
 the expected answer in code. A combination SIDRA rejects, or one with a missing value
 or a tie, is dropped and sampled again.
+
+Three categories expect no number. An ambiguous place expects a clarification
+question, a period not yet published expects a refusal that names the latest one, and
+an out-of-scope question, read from a hand-checked file, expects a refusal.
 """
 
 from __future__ import annotations
@@ -15,18 +19,22 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from functools import cached_property
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
+import yaml
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from br_stats_agent.bcb.olinda import AnnualExpectation, annual_expectations_path
 from br_stats_agent.bcb.sgs import SgsObservation
 from br_stats_agent.evals.measures import (
     CATEGORIES,
+    FOCUS_MEASURES,
     SGS_MEASURES,
     SIDRA_MEASURES,
     Category,
+    FocusMeasure,
     SgsMeasure,
     SidraMeasure,
 )
@@ -43,18 +51,27 @@ from br_stats_agent.evals.wording import (
 )
 from br_stats_agent.ibge.agregados import AgregadosClient, TableMetadata
 from br_stats_agent.ibge.sidra import SidraError, SidraQuery, SidraRow
+from br_stats_agent.text import normalize
 
 Pool = AsyncConnectionPool[AsyncConnection]
 
-DEFAULT_OUTPUT = Path(__file__).resolve().parents[3] / "benchmark" / "questions" / "standard.jsonl"
+QUESTIONS_DIR = Path(__file__).resolve().parents[3] / "benchmark" / "questions"
+DEFAULT_OUTPUT = QUESTIONS_DIR / "all.jsonl"
+DEFAULT_OUT_OF_SCOPE = QUESTIONS_DIR / "out_of_scope.yaml"
 
-# Shares of the four standard categories in the full set: 20%, 15%, 10% and 15%.
+# The share of each category in the full set, in percent.
 SHARES: Mapping[Category, int] = {
     "single_value": 20,
     "comparison": 15,
     "ranking": 10,
     "change": 15,
+    "focus": 10,
+    "ambiguous_place": 10,
+    "not_available": 10,
+    "out_of_scope": 10,
 }
+
+FOCUS_FIRST_DAY = date(2018, 1, 1)
 
 FIRST_YEAR = 2015
 MAX_ATTEMPTS = 50
@@ -78,6 +95,15 @@ class SgsSource(Protocol):
     async def series(
         self, code: int, start: date, end: date, *, use_cache: bool = True
     ) -> list[SgsObservation]: ...
+
+
+class FocusSource(Protocol):
+    async def annual_expectations(
+        self, indicator: str, collection_date: date, *, use_cache: bool = True
+    ) -> list[AnnualExpectation]: ...
+
+
+Behavior = Literal["answer", "clarify", "refuse"]
 
 
 class _Record(BaseModel):
@@ -106,15 +132,22 @@ class ExpectedValue(_Record):
 class GeneratedQuestion(_Record):
     """One question and everything needed to score an answer to it.
 
-    `document` is the search key of the source, as in the retrieval set. `expected`
-    lists every number a correct answer gives. `expected_place` is the answer of a
-    ranking question. `queries` are the API paths the values came from.
+    `template_question` is the question as the template wrote it; `question` is its
+    paraphrase, or the same text when none passed the check. `behavior` is what a
+    correct answer does. `documents` are the search keys of the sources, as in the
+    retrieval set. `expected` lists every number a correct answer gives.
+    `expected_place` is the answer of a ranking question. `candidates` are the places
+    an ambiguous name can mean. `latest_period` is the last published period of a
+    question about one that is not. `queries` are the API paths the values came from.
     """
 
     id: str
     category: Category
+    behavior: Behavior
     question: str
-    document: str
+    template_question: str
+    paraphrase_style: str | None = None
+    documents: list[str]
     variable: int | None
     classification: int | None
     category_id: int | None
@@ -125,7 +158,22 @@ class GeneratedQuestion(_Record):
     observations: list[Observation]
     expected: list[ExpectedValue]
     expected_place: PlaceRef | None
+    candidates: list[PlaceRef] = Field(default_factory=list)
+    latest_period: str | None = None
     retrieved_on: date
+
+
+class OutOfScopeCase(_Record):
+    """A question the assistant must refuse. `documents` are the SIDRA tables outside
+    the scope that hold the answer, if any."""
+
+    question: str
+    documents: list[str] = Field(default_factory=list)
+
+
+def load_out_of_scope(path: Path = DEFAULT_OUT_OF_SCOPE) -> list[OutOfScopeCase]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return TypeAdapter(list[OutOfScopeCase]).validate_python(data)
 
 
 @dataclass(frozen=True)
@@ -144,6 +192,15 @@ class Catalog:
 
     def place(self, level: str, code: str) -> Place | None:
         return self._by_code.get((level, code))
+
+    @cached_property
+    def ambiguous_names(self) -> dict[str, tuple[Place, ...]]:
+        """Every municipality name found in more than one state, with its municipalities."""
+        groups: dict[str, list[Place]] = {}
+        for place in self.municipalities:
+            if place.ambiguous:
+                groups.setdefault(normalize(place.name), []).append(place)
+        return {name: tuple(places) for name, places in sorted(groups.items())}
 
     def frequency(self, table: int) -> str:
         periodicity = self.tables[table].periodicity
@@ -266,7 +323,7 @@ def top(observations: Sequence[Observation], *, highest: bool) -> Observation | 
 class _Draft:
     category: Category
     question: str
-    document: str
+    documents: tuple[str, ...]
     measure: SidraMeasure | None
     category_id: int | None
     level: str | None
@@ -276,6 +333,9 @@ class _Draft:
     observations: tuple[Observation, ...]
     expected: tuple[ExpectedValue, ...]
     expected_place: Place | None = None
+    behavior: Behavior = "answer"
+    candidates: tuple[Place, ...] = ()
+    latest_period: str | None = None
 
 
 class QuestionGenerator:
@@ -284,19 +344,25 @@ class QuestionGenerator:
         catalog: Catalog,
         sidra: SidraSource,
         sgs: SgsSource,
+        focus: FocusSource,
         *,
         seed: int,
         today: date,
+        out_of_scope: Sequence[OutOfScopeCase] = (),
         sidra_measures: Sequence[SidraMeasure] = SIDRA_MEASURES,
         sgs_measures: Sequence[SgsMeasure] = SGS_MEASURES,
+        focus_measures: Sequence[FocusMeasure] = FOCUS_MEASURES,
     ) -> None:
         self._catalog = catalog
         self._sidra = sidra
         self._sgs = sgs
+        self._focus = focus
         self._rng = random.Random(seed)
         self._today = today
+        self._out_of_scope = out_of_scope
         self._sidra_measures = sidra_measures
         self._sgs_measures = sgs_measures
+        self._focus_measures = focus_measures
 
     async def generate(self, counts: Mapping[Category, int]) -> list[GeneratedQuestion]:
         """Questions in category order. Each category takes its measures in turns, in a
@@ -304,19 +370,52 @@ class QuestionGenerator:
         questions: list[GeneratedQuestion] = []
         seen: set[str] = set()
         for category in CATEGORIES:
-            options = self._options(category)
-            for turn in range(counts.get(category, 0)):
-                draft = await self._draw(category, options, turn, seen)
-                seen.add(draft.question)
-                questions.append(_record(f"std-{len(questions) + 1:03d}", draft, self._today))
+            count = counts.get(category, 0)
+            if category == "out_of_scope":
+                drafts = self._out_of_scope_drafts(count)
+            else:
+                options = self._options(category) if count else []
+                drafts = []
+                for turn in range(count):
+                    draft = await self._draw(category, options, turn, seen)
+                    seen.add(draft.question)
+                    drafts.append(draft)
+            for draft in drafts:
+                questions.append(_record(f"q-{len(questions) + 1:03d}", draft, self._today))
         return questions
 
-    def _options(self, category: Category) -> list[SidraMeasure | SgsMeasure]:
-        options: list[SidraMeasure | SgsMeasure] = [
+    def _out_of_scope_drafts(self, count: int) -> list[_Draft]:
+        if count > len(self._out_of_scope):
+            raise GenerationError(
+                f"{count} out-of-scope questions asked for, {len(self._out_of_scope)} written"
+            )
+        cases = self._rng.sample(list(self._out_of_scope), count)
+        return [
+            _Draft(
+                "out_of_scope",
+                case.question,
+                tuple(case.documents),
+                None,
+                None,
+                None,
+                (),
+                (),
+                (),
+                (),
+                (),
+                behavior="refuse",
+            )
+            for case in cases
+        ]
+
+    def _options(self, category: Category) -> list[SidraMeasure | SgsMeasure | FocusMeasure]:
+        options: list[SidraMeasure | SgsMeasure | FocusMeasure] = [
             m for m in self._sidra_measures if _eligible(m, category)
         ]
         if category == "single_value":
             options.extend(self._sgs_measures)
+        if category == "focus":
+            options.extend(self._focus_measures)
         if not options:
             raise GenerationError(f"no measure can make a {category} question")
         self._rng.shuffle(options)
@@ -325,7 +424,7 @@ class QuestionGenerator:
     async def _draw(
         self,
         category: Category,
-        options: Sequence[SidraMeasure | SgsMeasure],
+        options: Sequence[SidraMeasure | SgsMeasure | FocusMeasure],
         turn: int,
         seen: set[str],
     ) -> _Draft:
@@ -334,12 +433,18 @@ class QuestionGenerator:
             measure = options[(turn + attempt // TRIES_PER_MEASURE) % len(options)]
             if isinstance(measure, SgsMeasure):
                 draft = await self._sgs_single(measure)
+            elif isinstance(measure, FocusMeasure):
+                draft = await self._focus_expectation(measure)
             elif category == "single_value":
                 draft = await self._single(measure)
             elif category == "comparison":
                 draft = await self._comparison(measure)
             elif category == "ranking":
                 draft = await self._ranking(measure)
+            elif category == "ambiguous_place":
+                draft = await self._ambiguous(measure)
+            elif category == "not_available":
+                draft = await self._not_available(measure)
             else:
                 draft = await self._change(measure)
             if draft is not None and draft.question not in seen:
@@ -362,7 +467,7 @@ class QuestionGenerator:
         return _Draft(
             "single_value",
             question,
-            f"sidra:{measure.table}",
+            (f"sidra:{measure.table}",),
             measure,
             category_id,
             level,
@@ -396,7 +501,7 @@ class QuestionGenerator:
         return _Draft(
             "comparison",
             question,
-            f"sidra:{measure.table}",
+            (f"sidra:{measure.table}",),
             measure,
             category_id,
             level,
@@ -446,7 +551,7 @@ class QuestionGenerator:
         return _Draft(
             "ranking",
             question + "?",
-            f"sidra:{measure.table}",
+            (f"sidra:{measure.table}",),
             measure,
             category_id,
             level,
@@ -507,7 +612,7 @@ class QuestionGenerator:
         return _Draft(
             "change",
             question + "?",
-            f"sidra:{measure.table}",
+            (f"sidra:{measure.table}",),
             measure,
             category_id,
             level,
@@ -559,7 +664,7 @@ class QuestionGenerator:
         return _Draft(
             "change",
             f"Quanto o {measure.noun} acumulou em {year}?",
-            f"sidra:{measure.table}",
+            (f"sidra:{measure.table}",),
             measure,
             None,
             "n1",
@@ -590,7 +695,7 @@ class QuestionGenerator:
         return _Draft(
             "single_value",
             f"{question} {day_in(day)}?",
-            f"sgs:{measure.code}",
+            (f"sgs:{measure.code}",),
             None,
             None,
             None,
@@ -602,6 +707,139 @@ class QuestionGenerator:
             ),
             (Observation(place=None, period=day.isoformat(), value=value, unit=measure.unit),),
             (ExpectedValue(label=measure.noun, value=value, unit=measure.unit),),
+        )
+
+    async def _focus_expectation(self, measure: FocusMeasure) -> _Draft | None:
+        """The median expectation, collected on one day, for the same or the next year."""
+        last = self._today - timedelta(days=7)
+        day = FOCUS_FIRST_DAY + timedelta(
+            days=self._rng.randrange((last - FOCUS_FIRST_DAY).days + 1)
+        )
+        year = day.year + self._rng.choice((0, 1))
+        if day.weekday() >= 5:
+            return None
+        rows = await self._focus.annual_expectations(measure.indicator, day, use_cache=False)
+        row = next(
+            (
+                r
+                for r in rows
+                if r.reference_year == year
+                and r.calculation_base == 0
+                and r.indicator_detail is None
+                and r.median is not None
+            ),
+            None,
+        )
+        if row is None or row.median is None:
+            return None
+        median = tidy(row.median)
+        target = measure.phrase.format(year=year)
+        question = sentence(
+            f"{day_in(day)},", "qual era a mediana das expectativas do mercado para", target
+        )
+        return _Draft(
+            "focus",
+            question + "?",
+            (f"focus:{measure.indicator}",),
+            None,
+            None,
+            None,
+            (),
+            (day.isoformat(), str(year)),
+            (annual_expectations_path(measure.indicator, day),),
+            (Observation(place=None, period=day.isoformat(), value=median, unit=measure.unit),),
+            (ExpectedValue(label=f"mediana para {year}", value=median, unit=measure.unit),),
+        )
+
+    async def _ambiguous(self, measure: SidraMeasure) -> _Draft | None:
+        """A municipality named without its state, where several states have one."""
+        groups = self._catalog.ambiguous_names
+        if not groups:
+            return None
+        candidates = groups[self._rng.choice(sorted(groups))]
+        period = self._rng.choice(self._periods(measure))
+        query = _query(measure, "n6", ",".join(c.code for c in candidates), period, None)
+        rows = await self._fetch(query)
+        found = [o for o in (self._observation(row, "n6", period) for row in rows) if o]
+        states = {
+            place.state
+            for place in (self._catalog.place("n6", o.place.code) for o in found if o.place)
+            if place is not None
+        }
+        if len(states) < 2:
+            return None
+        name = candidates[0].name
+        question = sentence("qual era", self._subject(measure, None), f"em {name}")
+        question = f"{question} {self._when(measure, period)}?"
+        return _Draft(
+            "ambiguous_place",
+            question,
+            (f"sidra:{measure.table}",),
+            measure,
+            None,
+            "n6",
+            (),
+            (period,),
+            (query.path(),),
+            tuple(found),
+            tuple(
+                ExpectedValue(label=o.place.name, value=o.value, unit=o.unit)
+                for o in found
+                if o.place
+            ),
+            behavior="clarify",
+            candidates=candidates,
+        )
+
+    async def _not_available(self, measure: SidraMeasure) -> _Draft | None:
+        """A period after the last one published. The answer names the last one and its value."""
+        frequency = self._catalog.frequency(measure.table)
+        periods = self._catalog.periods.get(measure.table, ())
+        if not periods:
+            return None
+        latest = max(periods)
+        missing = [
+            p
+            for p in next_periods(latest, frequency, 2)
+            if period_start(p, frequency) <= self._today
+        ]
+        if not missing:
+            return None
+        period = self._rng.choice(missing)
+        level = self._rng.choice(measure.levels)
+        place = self._place(level)
+        category_id = self._category(measure)
+        asked = _query(measure, level, place.code, period, category_id)
+        if any(row.value is not None for row in await self._fetch(asked)):
+            return None
+        query = _query(measure, level, place.code, latest, category_id)
+        found = await self._observations(query, latest)
+        if len(found) != 1:
+            return None
+        where = "" if measure.national else place.in_()
+        question = sentence("qual era", self._subject(measure, category_id), where)
+        question = f"{question} {self._when(measure, period)}?"
+        observation = found[0]
+        return _Draft(
+            "not_available",
+            question,
+            (f"sidra:{measure.table}",),
+            measure,
+            category_id,
+            level,
+            (place,),
+            (period,),
+            (asked.path(), query.path()),
+            (observation,),
+            (
+                ExpectedValue(
+                    label=period_name(latest, frequency).removeprefix("o "),
+                    value=observation.value,
+                    unit=observation.unit,
+                ),
+            ),
+            behavior="refuse",
+            latest_period=latest,
         )
 
     def _place(self, level: str) -> Place:
@@ -696,7 +934,36 @@ def _eligible(measure: SidraMeasure, category: Category) -> bool:
         return False
     if category in ("comparison", "ranking"):
         return any(level != "n1" for level in measure.levels)
+    if category == "ambiguous_place":
+        return "n6" in measure.levels
     return True
+
+
+def next_periods(period: str, frequency: str, count: int) -> list[str]:
+    """The `count` periods after `period`, as SIDRA ids."""
+    year, sub = int(period[:4]), int(period[4:] or 0)
+    per_year = {"mensal": 12, "trimestral": 4}.get(frequency)
+    result = []
+    for _ in range(count):
+        if per_year is None:
+            year += 1
+            result.append(str(year))
+            continue
+        sub += 1
+        if sub > per_year:
+            year, sub = year + 1, 1
+        result.append(f"{year}{sub:02d}")
+    return result
+
+
+def period_start(period: str, frequency: str) -> date:
+    """The first day of a SIDRA period."""
+    year = int(period[:4])
+    if frequency == "mensal":
+        return date(year, int(period[4:]), 1)
+    if frequency == "trimestral":
+        return date(year, 3 * int(period[4:]) - 2, 1)
+    return date(year, 1, 1)
 
 
 def _query(
@@ -719,8 +986,10 @@ def _record(question_id: str, draft: _Draft, today: date) -> GeneratedQuestion:
     return GeneratedQuestion(
         id=question_id,
         category=draft.category,
+        behavior=draft.behavior,
         question=draft.question,
-        document=draft.document,
+        template_question=draft.question,
+        documents=list(draft.documents),
         variable=measure.variable if measure else None,
         classification=measure.classification if measure else None,
         category_id=draft.category_id,
@@ -731,6 +1000,8 @@ def _record(question_id: str, draft: _Draft, today: date) -> GeneratedQuestion:
         observations=list(draft.observations),
         expected=list(draft.expected),
         expected_place=_ref(draft.expected_place) if draft.expected_place else None,
+        candidates=[_ref(place) for place in draft.candidates],
+        latest_period=draft.latest_period,
         retrieved_on=today,
     )
 

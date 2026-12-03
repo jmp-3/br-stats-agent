@@ -12,6 +12,8 @@ from typing import Annotated, Any
 
 import psycopg
 import typer
+from anthropic import APIError as AnthropicError
+from anthropic import AsyncAnthropicBedrock
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg_pool import PoolTimeout
 from rich.console import Console
@@ -22,12 +24,17 @@ from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
+from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
+from br_stats_agent.evals.measures import CATEGORIES
+from br_stats_agent.evals.paraphrase import BedrockChat, Paraphraser, StateName
 from br_stats_agent.evals.questions import (
     DEFAULT_OUTPUT,
     GenerationError,
     QuestionGenerator,
     category_counts,
     load_catalog,
+    load_out_of_scope,
+    load_questions,
     write_jsonl,
 )
 from br_stats_agent.evals.retrieval import (
@@ -106,7 +113,7 @@ def _run(main: Coroutine[Any, Any, None]) -> None:
     except psycopg.OperationalError as exc:
         errors.print(f"[red]database unreachable: {exc}[/red]")
         raise typer.Exit(code=1) from exc
-    except (BotoCoreError, ClientError) as exc:
+    except (BotoCoreError, ClientError, AnthropicError) as exc:
         errors.print(f"[red]Bedrock: {exc}[/red]")
         raise typer.Exit(code=1) from exc
 
@@ -416,15 +423,19 @@ def eval_retrieval(
 
 @eval_app.command("generate")
 def eval_generate(
-    count: Annotated[int, typer.Option(help="How many questions")] = 50,
+    count: Annotated[int, typer.Option(help="How many questions")] = 400,
     seed: Annotated[
         int, typer.Option(help="Random seed; the same seed draws the same questions")
     ] = 0,
+    paraphrase: Annotated[
+        bool, typer.Option(help="Rewrite each question with the LLM; cached paraphrases are free")
+    ] = True,
     out: Annotated[Path, typer.Option(help="Where to write the questions, as JSON lines")] = (
         DEFAULT_OUTPUT
     ),
 ) -> None:
-    """Generate single value, comparison, ranking and change questions with expected answers."""
+    """Generate questions in all eight categories, with their expected answers."""
+    out_of_scope = load_out_of_scope()
 
     async def run() -> None:
         settings = get_settings()
@@ -434,20 +445,70 @@ def eval_generate(
             _http(settings, settings.servicodados_base_url, cache) as ibge,
             _http(settings, settings.sidra_base_url, cache) as sidra,
             _http(settings, settings.bcb_api_base_url, cache) as bcb,
+            _http(settings, settings.olinda_base_url, cache) as olinda,
         ):
             catalog = await load_catalog(pool, AgregadosClient(ibge))
             generator = QuestionGenerator(
-                catalog, SidraClient(sidra), SgsClient(bcb), seed=seed, today=date.today()
+                catalog,
+                SidraClient(sidra),
+                SgsClient(bcb),
+                OlindaClient(olinda),
+                seed=seed,
+                today=date.today(),
+                out_of_scope=out_of_scope,
             )
             questions = await generator.generate(category_counts(count))
+        if paraphrase:
+            # Bedrock throttles bursts, so the SDK waits and retries more than its default.
+            client = AsyncAnthropicBedrock(aws_region=settings.llm_region, max_retries=8)
+            paraphraser = Paraphraser(
+                BedrockChat(client, settings.paraphrase_model),
+                settings.paraphrase_model,
+                [StateName(s.state or "", s.name) for s in catalog.states],
+            )
+            questions = await paraphraser.paraphrase_all(questions)
         write_jsonl(questions, out)
-        output = Table("category", "questions")
-        for category in sorted({q.category for q in questions}):
-            output.add_row(category, str(sum(q.category == category for q in questions)))
+        output = Table("category", "questions", "paraphrased")
+        for category in CATEGORIES:
+            items = [q for q in questions if q.category == category]
+            rewritten = sum(q.paraphrase_style is not None for q in items)
+            output.add_row(category, str(len(items)), str(rewritten))
         console.print(output)
         console.print(f"wrote {len(questions)} questions to {out}")
 
     _run(run())
+
+
+@eval_app.command("split")
+def eval_split(
+    source: Annotated[Path, typer.Option(help="The generated questions")] = DEFAULT_OUTPUT,
+    seed: Annotated[int, typer.Option(help="Random seed of the split and the samples")] = 0,
+    ci_per_category: Annotated[int, typer.Option(help="CI questions per category")] = 5,
+    review: Annotated[int, typer.Option(help="Questions in the hand-check sheet")] = 50,
+) -> None:
+    """Split the questions into dev and test, take the CI set from dev, write a review sheet."""
+    questions = load_questions(source)
+    halves = split(questions, seed=seed)
+    ci = ci_subset(halves.dev, per_category=ci_per_category, seed=seed)
+    folder = source.parent
+    write_jsonl(halves.dev, folder / "dev.jsonl")
+    write_jsonl(halves.test, folder / "test.jsonl")
+    write_jsonl(ci, folder / "ci.jsonl")
+    (folder / "review.csv").write_text(
+        review_sheet(questions, count=review, seed=seed), encoding="utf-8"
+    )
+    output = Table("category", "dev", "test", "ci")
+    for category in CATEGORIES:
+        output.add_row(
+            category,
+            *(
+                str(sum(q.category == category for q in part))
+                for part in (halves.dev, halves.test, ci)
+            ),
+        )
+    output.add_row("total", str(len(halves.dev)), str(len(halves.test)), str(len(ci)))
+    console.print(output)
+    console.print(f"wrote dev.jsonl, test.jsonl, ci.jsonl and review.csv to {folder}")
 
 
 def _shown(value: object) -> str:
