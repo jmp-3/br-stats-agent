@@ -1,7 +1,8 @@
 # evals
 
 This evals module measures the search against a fixed set of queries with known
-answers, and generates the benchmark questions the agent will be scored on.
+answers, generates the benchmark questions the agent will be scored on, and scores a
+system's replies to them.
 
 `load_cases` reads `retrieval.yaml`, which ships with the package. `evaluate` sends each query through a
 `Searcher` in each search mode, and `markdown_table` prints recall@5 and top-1
@@ -17,6 +18,10 @@ evals module is structured in the following way:
     ├── questions.py
     ├── retrieval.py
     ├── retrieval.yaml
+    ├── scoring.py
+    ├── harness.py
+    ├── report.py
+    ├── baseline.py
     ├── wording.py
     └── README.md
 
@@ -32,6 +37,11 @@ Files:
   kept its facts.
 - `dataset.py`: splits the questions into development, test and CI sets, and samples
   the hand-check sheet.
+- `scoring.py`: reads the numbers in a reply and scores it against its question.
+- `harness.py`: sends a question set through a system, a few questions at a time, and
+  records each reply with its score, latency, tokens and cost.
+- `report.py`: summarizes one or more runs as Markdown.
+- `baseline.py`: answers each question with one LLM call and no data.
 
 Classes and functions:
 - `retrieval.RetrievalCase`: one query and the keys of every document that answers it.
@@ -59,6 +69,16 @@ Classes and functions:
   model, and `paraphrase.missing_terms` is the check.
 - `dataset.split(questions, *, seed)`, `dataset.ci_subset(dev, *, per_category, seed)`
   and `dataset.review_sheet(questions, *, count, seed)`.
+- `scoring.Reply`: what a system answered, its `behavior` (`answer`, `clarify` or
+  `refuse`) and its `text`. `scoring.score(question, reply)` returns a `Score`.
+- `harness.System`: anything with a `name` and an async `answer(question)` that
+  returns an `Answer`, a `Reply` with the `Usage` of each model call.
+- `harness.run_once(system, questions, *, run, concurrency)` returns one `Result` per
+  question. A question that raises is recorded as an error, and the run goes on.
+  `harness.PRICES` holds the price of each model.
+- `report.markdown(results, *, title)` and `report.failures(results)`.
+- `baseline.BedrockBaseline.for_region(region, model)`: the baseline, through the
+  Bedrock Converse API.
 
 ## Retrieval set
 
@@ -187,12 +207,52 @@ never reappears in the test set.
 It also writes `review.csv`, a sample of 50 questions with the template next to the
 paraphrase, for a check by hand. The sheet is not versioned.
 
+## Scoring
+
+Every reply carries a behavior, so a refusal or a clarification is scored without
+reading the text. Code scores the rest:
+- an answer is correct when it has every expected number within 0.5%, and a ranking
+  also names the first place. A number may be written in the SIDRA unit
+  ("63.202.349 mil reais") or in units ("R$ 63,2 bilhões"), and its sign is ignored.
+- a clarification is correct when it names the state of every candidate.
+- a refusal is correct as a refusal. For a period not yet published, the report also
+  counts the replies that name the latest one.
+
+`bsa eval run` writes `results.jsonl` and `report.md` to `benchmark/runs/<date>-baseline-<set>/`.
+The report gives each figure as the mean of the runs, with the lowest and the highest,
+and lists the first run's wrong answers.
+
+## Baseline
+
+The baseline is one call to Amazon Nova 2 Lite per question, with no search and no
+data. Its prompt lists the three behaviors, and it replies through a tool, so it is
+scored like the agent.
+
+On 3 December 2026, 3 runs over the development set (201 questions):
+
+| Metric | Mean | Range |
+|---|---|---|
+| Numeric accuracy | 3.1% | 2.9% to 3.6% |
+| Correct refusals | 95.1% | 95.1% |
+| False refusals | 33.3% | 32.9% to 33.6% |
+| Clarification precision | 77.6% | 77.3% to 78.3% |
+| Clarification recall | 86.7% | 85.0% to 90.0% |
+| Ambiguous places correct | 15.0% | 10.0% to 20.0% |
+| Latency p95 | 2.30 s | 1.57 s to 3.67 s |
+| Cost per 100 questions | $0.065 | |
+
+It refuses well and asks for clarification often, but the numbers are wrong: it states
+values it has memorized or invented, names states that have no municipality of that
+name, and refuses a third of the questions it could answer, saying the data is not
+published.
+
 ## Example Usage
 
 ```bash
 uv run bsa eval retrieval --misses
 uv run bsa eval generate --count 400 --seed 0
 uv run bsa eval split --seed 0
+uv run bsa eval run --set dev --runs 3
 ```
 
 ```python
