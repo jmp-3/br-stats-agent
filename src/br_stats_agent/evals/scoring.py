@@ -155,8 +155,17 @@ def _names(text: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(normalize(phrase))}(?!\w)", normalize(text)) is not None
 
 
+def _names_place(text: str, name: str) -> bool:
+    """Whether the text names the place, and not a longer one that starts with its name:
+    "Mato Grosso" is not named by "Mato Grosso do Sul"."""
+    pattern = rf"(?<!\w){re.escape(normalize(name))}(?!\w)(?!\s+d[aeo]s?\s+\w)"
+    return re.search(pattern, normalize(text)) is not None
+
+
 def _names_state(text: str, acronym: str) -> bool:
-    return re.search(rf"\b{acronym}\b", text) is not None or _names(text, STATE_NAMES[acronym])
+    return re.search(rf"\b{acronym}\b", text) is not None or _names_place(
+        text, STATE_NAMES[acronym]
+    )
 
 
 def _state_of(name: str) -> str | None:
@@ -183,6 +192,6 @@ def score(question: GeneratedQuestion, reply: Reply) -> Score:
     complete = found == len(question.expected)
     place_found = None
     if question.expected_place is not None:
-        place_found = _names(reply.text, question.expected_place.name.split(" (")[0])
+        place_found = _names_place(reply.text, question.expected_place.name.split(" (")[0])
     correct = behavior_correct and complete and place_found is not False
     return Score(correct, behavior_correct, found, len(question.expected), place_found)

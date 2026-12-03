@@ -99,6 +99,19 @@ def test_a_ranking_must_also_name_the_place() -> None:
     assert not score(question, Reply(behavior="answer", text="Goiás, 15.339.785 t")).correct
 
 
+def test_a_longer_place_that_starts_with_the_name_does_not_count() -> None:
+    question = _question(
+        category="ranking",
+        expected=[ExpectedValue(label="Mato Grosso", value=Decimal("15339785"), unit="t")],
+        expected_place=PlaceRef(level="n3", code="51", name="Mato Grosso"),
+    )
+    other = Reply(behavior="answer", text="Mato Grosso do Sul, com 15.339.785 t.")
+    both = Reply(behavior="answer", text="Mato Grosso, 15.339.785 t; depois Mato Grosso do Sul.")
+
+    assert not score(question, other).correct
+    assert score(question, both).correct
+
+
 def test_a_clarification_must_name_the_candidates_states() -> None:
     question = _question(
         category="ambiguous_place",
@@ -113,6 +126,16 @@ def test_a_clarification_must_name_the_candidates_states() -> None:
 
     assert score(question, good).correct
     assert not score(question, vague).correct
+    paired = _question(
+        category="ambiguous_place",
+        behavior="clarify",
+        candidates=[
+            PlaceRef(level="n6", code="5100000", name="Figueirópolis (MT)"),
+            PlaceRef(level="n6", code="1700000", name="Figueirópolis (TO)"),
+        ],
+    )
+    wrong_state = Reply(behavior="clarify", text="De Mato Grosso do Sul ou do Tocantins?")
+    assert not score(paired, wrong_state).correct
     assert not score(question, Reply(behavior="answer", text="90.449 mil reais")).correct
 
 
