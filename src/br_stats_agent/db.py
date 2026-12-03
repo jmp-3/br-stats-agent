@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from importlib.resources import files
 
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
-
-SCHEMA_PATH = Path(__file__).resolve().parents[2] / "db" / "schema.sql"
 
 
 def open_pool(
@@ -22,9 +20,9 @@ def open_pool(
     )
 
 
-async def apply_schema(database_url: str, schema_path: Path = SCHEMA_PATH) -> None:
-    """Apply db/schema.sql. Idempotent, so it is safe to run on every deploy."""
-    sql = schema_path.read_text(encoding="utf-8")
+async def apply_schema(database_url: str) -> None:
+    """Apply schema.sql. Idempotent, so it is safe to run on every deploy."""
+    sql = files("br_stats_agent").joinpath("schema.sql").read_text(encoding="utf-8")
     conn = await AsyncConnection.connect(database_url, autocommit=True)
     try:
         await conn.execute(sql)

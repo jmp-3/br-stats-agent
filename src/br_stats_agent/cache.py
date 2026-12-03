@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from br_stats_agent.http import JsonValue
+
+logger = logging.getLogger(__name__)
 
 
 class PostgresResponseCache:
@@ -16,6 +20,9 @@ class PostgresResponseCache:
 
     I keep an expired row rather than deleting it. A stale payload is still
     evidence of what the API said at the time.
+
+    A database failure counts as a miss on read and is skipped on write, so the
+    request still goes to the API.
     """
 
     def __init__(self, pool: AsyncConnectionPool[AsyncConnection], ttl_seconds: int) -> None:
@@ -23,6 +30,19 @@ class PostgresResponseCache:
         self._ttl = timedelta(seconds=ttl_seconds)
 
     async def get(self, cache_key: str) -> JsonValue | None:
+        try:
+            return await self._get(cache_key)
+        except psycopg.Error as exc:
+            logger.warning("response cache unavailable, reading from the API: %s", exc)
+            return None
+
+    async def set(self, cache_key: str, url: str, payload: JsonValue) -> None:
+        try:
+            await self._set(cache_key, url, payload)
+        except psycopg.Error as exc:
+            logger.warning("response cache unavailable, %s not stored: %s", url, exc)
+
+    async def _get(self, cache_key: str) -> JsonValue | None:
         async with self._pool.connection() as conn:
             row = await (
                 await conn.execute(
@@ -39,7 +59,7 @@ class PostgresResponseCache:
             return None
         return row[0]
 
-    async def set(self, cache_key: str, url: str, payload: JsonValue) -> None:
+    async def _set(self, cache_key: str, url: str, payload: JsonValue) -> None:
         expires_at = datetime.now(UTC) + self._ttl
         async with self._pool.connection() as conn:
             await conn.execute(
