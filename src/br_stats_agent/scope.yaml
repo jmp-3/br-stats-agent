@@ -1,16 +1,31 @@
-# The version 1 scope: the IBGE tables, Banco Central series and Focus
-# indicators the assistant answers about.
+# The scope: the IBGE surveys and tables, Banco Central series and Focus indicators
+# the assistant answers about.
 
-# SIDRA tables whose full metadata is ingested. Names come from the catalogue.
+# SIDRA surveys whose active tables are all in scope, with full metadata ingested.
+# A table whose title marks it discontinued is left out.
+ibge_surveys:
+  - {id: DD, topic: labour}          # PNAD Contínua trimestral
+  - {id: BB, topic: labour}          # PNAD Contínua mensal
+  - {id: ST, topic: gdp}             # Contas Nacionais Trimestrais
+  - {id: IO, topic: gdp}             # Produto Interno Bruto dos Municípios
+  - {id: XF, topic: population}      # Estimativas de População
+  - {id: IA, topic: inflation}       # IPCA
+  - {id: IQ, topic: inflation}       # IPCA-15
+  - {id: PC, topic: inflation}       # INPC
+  - {id: PA, topic: agriculture}     # Produção Agrícola Municipal
+  - {id: LA, topic: agriculture}     # Levantamento Sistemático da Produção Agrícola
+  - {id: PP, topic: livestock}       # Pesquisa da Pecuária Municipal
+  - {id: AB, topic: livestock}       # Pesquisa Mensal de Abate de Animais
+  - {id: AX, topic: livestock}       # Pesquisa Trimestral do Abate de Animais
+  - {id: PL, topic: livestock}       # Pesquisa Mensal do Leite
+  - {id: LT, topic: livestock}       # Pesquisa Trimestral do Leite
+  - {id: PZ, topic: industry}        # Pesquisa Industrial Mensal - Produção Física
+  - {id: MC, topic: retail}          # Pesquisa Mensal de Comércio
+  - {id: SC, topic: services}        # Pesquisa Mensal de Serviços
+
+# Single tables in scope, from surveys that are not.
 ibge_tables:
   - {id: 4709, topic: population}    # Censo Demográfico 2022
-  - {id: 6579, topic: population}    # Estimativas de População
-  - {id: 1737, topic: inflation}     # IPCA, monthly history
-  - {id: 5932, topic: gdp}           # Contas Nacionais Trimestrais, volume change
-  - {id: 1846, topic: gdp}           # Contas Nacionais Trimestrais, current prices
-  - {id: 5938, topic: gdp}           # PIB dos Municípios
-  - {id: 4099, topic: unemployment}  # PNAD Contínua trimestral
-  - {id: 1612, topic: agriculture}   # Produção Agrícola Municipal, temporary crops
 
 # SGS has no metadata endpoint. Titles are from dadosabertos.bcb.gov.br.
 sgs_series:
