@@ -4,12 +4,12 @@ This agent will answer questions about Brazilian official statistics.
 
 The br_stats_agent module will contain the whole agent. It is built in layers, and each
 layer imports only the layers below it. The data layer, `ingest.py` and the search are
-implemented. The rest is planned.
+implemented, and so are the evaluation and the agent core. The rest is planned.
 
 | Layer | Contents | Status |
 |---|---|---|
-| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py`, `evals/retrieval.py` and the question generator and dataset implemented, else todo |
-| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | todo |
+| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py` and `evals/` implemented, else todo |
+| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | graph, planner and compute implemented, else todo |
 | Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | implemented |
 | Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
 
@@ -24,6 +24,16 @@ the cache and adds timeouts, retries and one cache lookup per request. A client 
 together for one query at a time.
 
     .../br_stats_agent
+    ├── agent
+    │   ├── __init__.py
+    │   ├── catalog.py
+    │   ├── compute.py
+    │   ├── format.py
+    │   ├── graph.py
+    │   ├── llm.py
+    │   ├── plan.py
+    │   ├── system.py
+    │   └── README.md
     ├── bcb
     │   ├── __init__.py
     │   ├── olinda.py
@@ -64,6 +74,8 @@ together for one query at a time.
     └── README.md
 
 Subfolders:
+- `agent`: the LangGraph graph that routes, searches, plans, fetches, computes and
+  answers. See its README for the details.
 - `bcb`: contains one client for each of the two Banco Central APIs: SGS and Olinda.
   See its README for the details.
 - `evals`: scores the search on a set of 96 queries with known answers, and
