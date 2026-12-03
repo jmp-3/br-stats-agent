@@ -35,3 +35,6 @@ runs/
 .DS_Store
 .idea/
 .vscode/
+
+# The hand-check sheet `bsa eval split` writes
+benchmark/questions/review.csv
