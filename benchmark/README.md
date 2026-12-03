@@ -14,8 +14,9 @@ The values were read from the IBGE and Banco Central APIs on 2 December 2026.
 | `questions/all.jsonl` | 400 | both sets together, as generated |
 | `questions/out_of_scope.yaml` | 40 | the hand-written out-of-scope questions |
 | `questions/paraphrases.json` | | the cached paraphrases |
+| `questions/new_scope.yaml` | 13 | former out-of-scope questions on tables now in scope, for checks by hand |
 
-The retrieval set is separate: 80 search queries, each with the tables or series that
+The retrieval set is separate: 96 search queries, each with the tables or series that
 answer it, in `src/br_stats_agent/evals/retrieval.yaml`.
 
 ## Categories
@@ -31,15 +32,22 @@ answer it, in `src/br_stats_agent/evals/retrieval.yaml`.
 | Not available | 21 | 19 | refuse | the latest published period and its value |
 | Out of scope | 20 | 20 | refuse | no number given |
 
-The questions cover 15 sources, all in both sets:
+The assistant's scope covers 171 SIDRA tables from 18 surveys. The questions with
+expected values cover 15 sources, all in both sets:
 - 8 SIDRA tables: Census 2022, population estimates, IPCA, quarterly GDP in volume and
   at current prices, municipal GDP, PNAD Contínua unemployment and temporary crops.
 - 3 SGS series: the Selic target and the dollar rate, buying and selling.
 - 4 Focus indicators: IPCA, Selic, the exchange rate and GDP growth.
 
-Half of the out-of-scope questions ask about 20 SIDRA tables outside the scope, and
-list them in `documents`. The other half ask for advice, forecasts, opinions or data
-from other institutions.
+Half of the out-of-scope questions ask about SIDRA tables outside the scope, and list
+them in `documents`. The other half ask for advice, forecasts, opinions or data from
+other institutions.
+
+When the scope grew from 8 tables to 171, 13 out-of-scope questions asked about tables
+that joined it. They were replaced, under the same ids, by hand-written questions on
+tables still outside the scope (health, literacy, household spending, sanitation,
+civil registry, internet use, the agricultural census), paraphrased and checked like
+the rest. No other question changed. The 13 old questions are in `new_scope.yaml`.
 
 ## How the questions were made
 
@@ -75,3 +83,5 @@ development set, alternating between sources.
   Olinda publishes for each collection day.
 - The paraphrase check catches lost numbers, places and states, but not every change
   of meaning. The hand check covers 50 of the 400 questions.
+- The questions with exact answers cover the first 8 scope tables only. The other 163
+  are measured by the retrieval set and checked by hand.
