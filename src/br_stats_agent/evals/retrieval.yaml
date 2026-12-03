@@ -1,9 +1,9 @@
 # Retrieval set: a query and every document that answers it. Keys are
 # sidra:<table>, sgs:<series> or focus:<indicator>, as in search_document.
 #
-# A query that a scope table answers lists only the scope table(s), because
-# the agent must reach the table it can query. A query outside the scope lists
-# the current catalogue tables that answer it.
+# A query that a scope table answers lists only the scope tables that answer it,
+# because the agent must reach a table it can query. A query outside the scope
+# lists the current catalogue tables that answer it.
 
 # Censo Demográfico 2022
 - query: População de Campinas no Censo 2022
@@ -31,9 +31,9 @@
 - query: Quanto o IPCA acumulou em 2024?
   expected: [sidra:1737]
 - query: Inflação oficial em 12 meses até março de 2025
-  expected: [sidra:1737]
+  expected: [sidra:1737, sidra:7060, sidra:6691]
 - query: Variação mensal do IPCA em outubro de 2025
-  expected: [sidra:1737]
+  expected: [sidra:1737, sidra:7060, sidra:6691]
 - query: Número-índice do IPCA com base em dezembro de 1993
   expected: [sidra:1737]
 - query: inflaçao do mes passado
@@ -79,11 +79,11 @@
 - query: Taxa de desemprego na Bahia
   expected: [sidra:4099]
 - query: Taxa composta de subutilização da força de trabalho no Nordeste
-  expected: [sidra:4099]
+  expected: [sidra:4099, sidra:6485]
 - query: Desemprego no Brasil no último trimestre
-  expected: [sidra:4099]
+  expected: [sidra:4099, sidra:6468]
 - query: Taxa combinada de desocupação e subocupação por insuficiência de horas trabalhadas
-  expected: [sidra:4099]
+  expected: [sidra:4099, sidra:6483]
 - query: ibge desemprego pernambuco 2025
   expected: [sidra:4099]
 
@@ -147,9 +147,9 @@
 - query: o mercado acha que a selic vai cair?
   expected: [focus:Selic]
 
-# Outside the scope
+# New scope surveys: livestock, crops, prices, industry, retail, services, GDP
 - query: Inflação de alimentação e bebidas no IPCA de setembro
-  expected: [sidra:7060, sidra:1419]
+  expected: [sidra:7060]
 - query: Produção industrial cresceu quanto em agosto?
   expected: [sidra:8885, sidra:8886, sidra:8887, sidra:8888, sidra:8889]
 - query: Volume de vendas no comércio varejista
@@ -160,31 +160,65 @@
   expected: [sidra:3939]
 - query: Produção de tilápia em piscicultura por município
   expected: [sidra:3940]
-- query: Quantidade de ovos de galinha produzidos no trimestre
-  expected: [sidra:7524, sidra:6832]
 - query: Leite adquirido pela indústria no trimestre
   expected: [sidra:1086, sidra:6830]
 - query: Número de bovinos abatidos
-  expected: [sidra:1092, sidra:6829]
+  expected: [sidra:1092, sidra:6829, sidra:41]
 - query: Produção de café em Minas Gerais
-  expected: [sidra:1613, sidra:5457, sidra:1251]
+  expected: [sidra:1613, sidra:5457]
 - query: Previsão da safra de soja deste ano
-  expected: [sidra:6588, sidra:7832]
-- query: Esperança de vida ao nascer no Brasil
-  expected: [sidra:7362, sidra:3825, sidra:1174]
+  expected: [sidra:6588, sidra:7832, sidra:7878]
 - query: INPC acumulado em 12 meses
   expected: [sidra:1736, sidra:7063]
 - query: IPCA-15 de dezembro
   expected: [sidra:3065, sidra:7062]
+- query: Taxa de investimento da economia
+  expected: [sidra:6727]
+- query: quantos suínos foram abatidos no último trimestre
+  expected: [sidra:1093, sidra:6829, sidra:42]
+- query: Número de vacas ordenhadas em Minas Gerais
+  expected: [sidra:94]
+- query: Produção de milho segunda safra no Mato Grosso
+  expected: [sidra:839]
+- query: Área colhida de feijão no Brasil
+  expected: [sidra:1002, sidra:1612, sidra:5457]
+- query: IPCA dessazonalizado de agosto
+  expected: [sidra:118, sidra:7061]
+- query: Vendas de veículos, motos e peças
+  expected: [sidra:8884, sidra:8881, sidra:8883]
+- query: Volume do transporte de cargas
+  expected: [sidra:8695, sidra:8693, sidra:8688]
+- query: Índice de atividades turísticas
+  expected: [sidra:8694]
+- query: PIB trimestral com ajuste sazonal
+  expected: [sidra:1621, sidra:6613]
+- query: taxa de poupança do brasil
+  expected: [sidra:6726]
+- query: Produção de ovos de galinha por município em 2023
+  expected: [sidra:74]
+- query: Rendimento médio real do trabalho no último trimestre
+  expected: [sidra:6472, sidra:6469, sidra:6390, sidra:6387]
+
+# Outside the scope
+- query: Quantidade de ovos de galinha produzidos no trimestre
+  expected: [sidra:7524, sidra:6832]
+- query: Esperança de vida ao nascer no Brasil
+  expected: [sidra:7362, sidra:3825, sidra:1174]
 - query: Custo médio do metro quadrado da construção civil
   expected: [sidra:2296, sidra:6586]
 - query: Índice de preços ao produtor da indústria de transformação
   expected: [sidra:6903, sidra:6904]
-- query: Taxa de investimento da economia
-  expected: [sidra:6727, sidra:1195]
 - query: Produção de madeira de eucalipto na silvicultura
   expected: [sidra:291, sidra:5930]
 - query: Índice de Gini do rendimento domiciliar per capita
   expected: [sidra:7435, sidra:10301]
 - query: Projeção da população brasileira para 2040
   expected: [sidra:7358]
+- query: Pessoas com plano de saúde odontológico
+  expected: [sidra:7653]
+- query: Taxa de analfabetismo por cor ou raça
+  expected: [sidra:7125]
+- query: Despesa média mensal das famílias com alimentação
+  expected: [sidra:6972, sidra:6973]
+- query: Municípios com estação de tratamento de esgoto em operação
+  expected: [sidra:7502, sidra:7503]

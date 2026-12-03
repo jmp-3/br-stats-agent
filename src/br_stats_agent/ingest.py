@@ -8,6 +8,7 @@ ends in the same state as a run on an empty one.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -15,9 +16,10 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
-from br_stats_agent.ibge.agregados import AgregadosClient, TableMetadata
+from br_stats_agent.ibge.agregados import AgregadosClient, Survey, TableMetadata
 from br_stats_agent.ibge.localidades import LocalidadesClient
 from br_stats_agent.scope import Scope
+from br_stats_agent.search.documents import is_discontinued
 
 Pool = AsyncConnectionPool[AsyncConnection]
 
@@ -53,21 +55,51 @@ class IngestReport:
     ambiguous_names: tuple[AmbiguousName, ...]
 
 
+def scope_tables(
+    surveys: Sequence[Survey], table_ids: Sequence[int], survey_ids: Sequence[str]
+) -> list[int]:
+    """The listed tables, then every active table of the listed surveys, once each."""
+    known = {survey.id for survey in surveys}
+    missing = sorted(set(survey_ids) - known)
+    if missing:
+        raise IngestError(f"surveys not in the SIDRA catalogue: {missing}")
+    wanted = set(survey_ids)
+    from_surveys = [
+        table.id
+        for survey in surveys
+        if survey.id in wanted
+        for table in survey.tables
+        if not is_discontinued(table.name)
+    ]
+    return list(dict.fromkeys([*table_ids, *from_surveys]))
+
+
 async def ingest_catalogue(
-    pool: Pool, agregados: AgregadosClient, table_ids: Sequence[int]
+    pool: Pool,
+    agregados: AgregadosClient,
+    table_ids: Sequence[int],
+    survey_ids: Sequence[str] = (),
+    *,
+    pause: float = 0.2,
 ) -> CatalogueCounts:
-    """Store every survey and table, and the full metadata of `table_ids`.
+    """Store every survey and table, and the full metadata of the scope's tables: those
+    listed and the active tables of the listed surveys.
 
     I check each id against the catalogue before asking for its metadata,
     because Agregados answers an unknown id with the same HTTP 500 as an outage.
+    The metadata requests go one at a time, `pause` seconds apart.
     """
     surveys = await agregados.surveys(use_cache=False)
     catalogue_ids = {table.id for survey in surveys for table in survey.tables}
     unknown = sorted(set(table_ids) - catalogue_ids)
     if unknown:
         raise IngestError(f"tables not in the SIDRA catalogue: {unknown}")
+    table_ids = scope_tables(surveys, table_ids, survey_ids)
 
-    detailed = [await agregados.metadata(table_id, use_cache=False) for table_id in table_ids]
+    detailed = []
+    for table_id in table_ids:
+        detailed.append(await agregados.metadata(table_id, use_cache=False))
+        await asyncio.sleep(pause)
 
     survey_rows = [(survey.id, survey.name) for survey in surveys]
     table_rows = [
@@ -208,6 +240,6 @@ async def ambiguous_names(pool: Pool) -> list[AmbiguousName]:
 async def ingest_all(
     pool: Pool, agregados: AgregadosClient, localidades: LocalidadesClient, scope: Scope
 ) -> IngestReport:
-    catalogue = await ingest_catalogue(pool, agregados, scope.table_ids())
+    catalogue = await ingest_catalogue(pool, agregados, scope.table_ids(), scope.survey_ids())
     places = await ingest_places(pool, localidades)
     return IngestReport(catalogue, places, tuple(await ambiguous_names(pool)))

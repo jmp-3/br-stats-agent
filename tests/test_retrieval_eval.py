@@ -47,6 +47,6 @@ def test_an_expected_key_missing_from_the_index_is_reported() -> None:
 def test_the_retrieval_set_parses() -> None:
     cases = load_cases()
 
-    assert len(cases) == 80
-    assert len({case.query for case in cases}) == 80
+    assert len(cases) == 96
+    assert len({case.query for case in cases}) == 96
     assert all(key.split(":")[0] in {"sidra", "sgs", "focus"} for c in cases for key in c.expected)

@@ -140,7 +140,7 @@ src/br_stats_agent/
   db.py              connection pool, schema application
   schema.sql         the whole schema, idempotent
   text.py            name normalization (accents, case, whitespace)
-  scope.yaml         the tables, series and indicators in version 1 scope
+  scope.yaml         the surveys, tables, series and indicators in scope
   scope.py           typed loader for scope.yaml
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
@@ -153,7 +153,7 @@ src/br_stats_agent/
   evals/
     README.md        the retrieval set, its results and the question generator
     retrieval.py     scores the search modes on the retrieval set
-    retrieval.yaml   80 search queries with the documents that answer them
+    retrieval.yaml   96 search queries with the documents that answer them
     measures.py      what questions may ask of each table, series and indicator
     wording.py       Portuguese wording of places, periods and dates
     questions.py     samples questions and computes their expected answers
@@ -177,6 +177,7 @@ benchmark/
   README.md          the dataset card
   questions/
     out_of_scope.yaml  40 hand-written questions the assistant must refuse
+    new_scope.yaml   13 former out-of-scope questions on tables now in scope
     all.jsonl        400 generated questions with their expected answers
     dev.jsonl        200 for development
     test.jsonl       200 for the final measurement

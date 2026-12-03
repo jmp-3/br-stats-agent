@@ -1,0 +1,58 @@
+# Former out-of-scope questions whose tables joined the scope, kept to check the
+# agent on the new surveys by hand. They have no expected values.
+- question: Qual foi a variação do grupo alimentação e bebidas no IPCA de setembro de 2025?
+  documents:
+  - sidra:7060
+  - sidra:1419
+- question: Quanto cresceu a produção industrial brasileira em agosto de 2025?
+  documents:
+  - sidra:8885
+  - sidra:8886
+  - sidra:8887
+  - sidra:8888
+  - sidra:8889
+- question: Qual foi a variação do volume de vendas do comércio varejista em julho de 2025?
+  documents:
+  - sidra:8880
+  - sidra:8881
+  - sidra:8882
+  - sidra:8883
+- question: Quanto variou o volume de serviços no Brasil em junho de 2025?
+  documents:
+  - sidra:5906
+  - sidra:8163
+- question: Qual era o tamanho do rebanho bovino em Mato Grosso em 2023?
+  documents:
+  - sidra:3939
+- question: Quantas toneladas de tilápia a piscicultura produziu no Paraná em 2023?
+  documents:
+  - sidra:3940
+- question: Quantos litros de leite a indústria adquiriu no 1º trimestre de 2025?
+  documents:
+  - sidra:1086
+  - sidra:6830
+- question: Quantos bovinos foram abatidos no Brasil no 2º trimestre de 2025?
+  documents:
+  - sidra:1092
+  - sidra:6829
+- question: Quanto café Minas Gerais produziu em 2024?
+  documents:
+  - sidra:1613
+  - sidra:5457
+  - sidra:1251
+- question: Qual é a previsão do IBGE para a safra de soja de 2026?
+  documents:
+  - sidra:6588
+  - sidra:7832
+- question: Quanto o INPC acumulou em 12 meses até outubro de 2025?
+  documents:
+  - sidra:1736
+  - sidra:7063
+- question: Qual foi o IPCA-15 de dezembro de 2025?
+  documents:
+  - sidra:3065
+  - sidra:7062
+- question: Qual foi a taxa de investimento da economia brasileira em 2024?
+  documents:
+  - sidra:6727
+  - sidra:1195

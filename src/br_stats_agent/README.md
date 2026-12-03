@@ -66,7 +66,7 @@ together for one query at a time.
 Subfolders:
 - `bcb`: contains one client for each of the two Banco Central APIs: SGS and Olinda.
   See its README for the details.
-- `evals`: scores the search on a set of 80 queries with known answers, and
+- `evals`: scores the search on a set of 96 queries with known answers, and
   generates the benchmark questions with exact expected answers and splits them into
   development, test and CI sets. See its README for the details.
 - `ibge`: contains one client for each of the three IBGE APIs: SIDRA, Agregados and
@@ -103,18 +103,23 @@ Files:
   the combining marks, collapses whitespace with a regex and casefolds the result,
   and the function `normalize_for_search(value)`, which also drops a hyphen between a
   letter and a digit, so a query for "IPCA-15" matches the title "IPCA15".
-- `scope.yaml`: lists the statistics in version 1 scope, so ingestion and search read
-  one list instead of hard-coding table ids. It holds the keys `ibge_tables` (id and
-  topic), `sgs_series` (code, topic, title and frequency) and `focus_indicators`
-  (Olinda's indicator names).
+- `scope.yaml`: lists the statistics in scope, so ingestion and search read one list
+  instead of hard-coding table ids. It holds the keys `ibge_surveys` (id and topic;
+  every active table of the survey is in scope), `ibge_tables` (id and topic, for a
+  single table), `sgs_series` (code, topic, title and frequency) and
+  `focus_indicators` (Olinda's indicator names). 18 surveys and the 2022 Census
+  population table make 171 SIDRA tables.
 - `scope.py`: turns `scope.yaml` into typed objects and rejects a misspelt key, so a
   typo fails at load time instead of silently dropping a table. It defines the
-  pydantic models `Scope`, `ScopeTable` and `ScopeSeries`, the method
-  `Scope.table_ids()`, the function `parse_scope(text)` and the cached function
+  pydantic models `Scope`, `ScopeSurvey`, `ScopeTable` and `ScopeSeries`, the methods
+  `Scope.table_ids()` and `Scope.survey_ids()`, the function `parse_scope(text)` and the cached function
   `load_scope()`, which reads the file shipped inside the package.
 - `ingest.py`: copies the SIDRA catalogue, the metadata of the scope tables and every
   place into Postgres, so search and the query validator read them without a request.
-  It defines the async functions `ingest_catalogue(pool, agregados, table_ids)`,
+  It defines the function `scope_tables(surveys, table_ids, survey_ids)`, which turns
+  the scope into table ids, the async functions
+  `ingest_catalogue(pool, agregados, table_ids, survey_ids)`, which fetches the
+  metadata one table at a time with a short pause between requests,
   `ingest_places(pool, localidades)`, `ambiguous_names(pool)` and
   `ingest_all(pool, agregados, localidades, scope)`, the frozen dataclasses
   `IngestReport`, `CatalogueCounts`, `PlaceCounts` and `AmbiguousName`, and the

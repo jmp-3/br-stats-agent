@@ -56,8 +56,9 @@ Classes and functions:
 | an SGS series | its title from `scope.yaml` and its frequency |
 | a Focus indicator | its name and what the Focus survey reports |
 
-Only the scope tables get their full metadata, so their documents are longer and
-richer than the rest. That tilts the search towards the tables the agent can query.
+Only the 171 scope tables get their full metadata, so their documents are longer and
+richer than the rest. That tilts the search towards the tables the agent can query,
+and among those towards the longest documents, such as the PNAD income tables.
 
 ## Search modes
 

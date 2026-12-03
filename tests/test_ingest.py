@@ -14,15 +14,46 @@ import respx
 
 from br_stats_agent.db import open_pool
 from br_stats_agent.http import JsonHttpClient
-from br_stats_agent.ibge.agregados import AgregadosClient
+from br_stats_agent.ibge.agregados import AgregadosClient, Survey
 from br_stats_agent.ibge.localidades import LocalidadesClient
-from br_stats_agent.ingest import AmbiguousName, IngestError, ingest_all, ingest_catalogue
+from br_stats_agent.ingest import (
+    AmbiguousName,
+    IngestError,
+    ingest_all,
+    ingest_catalogue,
+    scope_tables,
+)
 from br_stats_agent.scope import Scope, ScopeTable
 from tests.conftest import SERVICODADOS_BASE_URL, load_fixture
 
 SCOPE = Scope(
     ibge_tables=[ScopeTable(id=6381, topic="unemployment")], sgs_series=[], focus_indicators=[]
 )
+
+
+SURVEYS = [
+    Survey.model_validate(
+        {
+            "id": "DD",
+            "nome": "PNAD Contínua trimestral",
+            "agregados": [
+                {"id": 4099, "nome": "Taxas de desocupação"},
+                {"id": 1234, "nome": "Uma tabela (série encerrada em 2019)"},
+            ],
+        }
+    ),
+    Survey.model_validate({"id": "PA", "nome": "PAM", "agregados": [{"id": 1612, "nome": "x"}]}),
+]
+
+
+def test_a_survey_brings_its_active_tables_after_the_listed_ones() -> None:
+    assert scope_tables(SURVEYS, [4709, 4099], ["DD"]) == [4709, 4099]
+    assert scope_tables(SURVEYS, [4709], ["DD", "PA"]) == [4709, 4099, 1612]
+
+
+def test_an_unknown_survey_stops_the_ingestion() -> None:
+    with pytest.raises(IngestError, match="surveys not in the SIDRA catalogue"):
+        scope_tables(SURVEYS, [], ["ZZ"])
 
 
 def _mock_ibge(municipalities: list[Any]) -> respx.Route:
