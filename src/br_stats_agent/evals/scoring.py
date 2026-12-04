@@ -120,6 +120,11 @@ def parse_number(raw: str) -> Decimal | None:
 
 def numbers_in(text: str) -> list[Decimal]:
     """Every number in the text, with and without the scale word that follows it."""
+    return [value for readings in number_readings(text) for value in readings]
+
+
+def number_readings(text: str) -> list[list[Decimal]]:
+    """Each number in the text with its readings: "1,14 milhão" is 1.14 or 1140000."""
     found = []
     for match in _NUMBER.finditer(text):
         raw = match.group(0)
@@ -129,10 +134,11 @@ def numbers_in(text: str) -> list[Decimal]:
         value = parse_number(raw)
         if value is None:
             continue
-        found.append(value)
+        readings = [value]
         scale = SCALE_WORDS.get(normalize(word)) if word else None
         if scale is not None:
-            found.append(value * scale)
+            readings.append(value * scale)
+        found.append(readings)
     return found
 
 
