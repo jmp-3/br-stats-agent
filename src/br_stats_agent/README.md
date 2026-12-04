@@ -3,13 +3,13 @@
 This agent will answer questions about Brazilian official statistics.
 
 The br_stats_agent module will contain the whole agent. It is built in layers, and each
-layer imports only the layers below it. The data layer, `ingest.py` and the search are
-implemented, and so are the evaluation and the agent core. The rest is planned.
+layer imports only the layers below it. Every layer is implemented except the MCP
+server.
 
 | Layer | Contents | Status |
 |---|---|---|
-| Entry points | `cli.py`, `api/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | `cli.py` and `evals/` implemented, else todo |
-| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` | graph, planner and compute implemented, else todo |
+| Entry points | `cli.py`, `api.py` and `web/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | implemented, except `mcp_server.py` |
+| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` (spans to AWS X-Ray) | implemented |
 | Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | implemented |
 | Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
 

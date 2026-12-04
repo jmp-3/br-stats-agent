@@ -17,7 +17,7 @@ faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in the ba
 ```bash
 uv sync --all-groups
 cp .env.example .env
-docker compose up -d        # Postgres with pgvector, host port 5433
+docker compose up -d db     # Postgres with pgvector, host port 5433
 uv run bsa db init          # applies the schema and creates the checkpoint tables
 ```
 
@@ -80,8 +80,11 @@ uv run bsa eval agreement benchmark/runs/<run>/labels.csv
 ## API
 
 ```bash
-uv run bsa serve            # http://127.0.0.1:8000, docs at /docs
+uv run bsa serve            # the web page at http://127.0.0.1:8000, docs at /docs
 ```
+
+The page at `/` sends a question, lists the agent's steps as they finish, shows the
+answer with its source link, and turns a clarification into one button per option.
 
 `POST /ask` streams server-sent events: one `step` event as each node of the agent
 finishes, then an `answer` event, or a `clarify` event with the options when a place
@@ -103,6 +106,31 @@ curl -N localhost:8000/resume -H 'content-type: application/json' \
 
 The answer's text arrives whole, not token by token: the verifier checks its numbers
 before it is sent, so a client never shows a number that is later taken back.
+
+## Docker
+
+```bash
+docker compose up --build   # Postgres and the app, on http://localhost:8000
+```
+
+The app reads AWS credentials from `~/.aws`, mounted read-only; set `AWS_PROFILE` to
+use another profile. It shares the database with the local setup, so the data loaded
+by `bsa ingest` is already there.
+
+## Tracing
+
+With `BSA_TRACING=true`, each request to the agent is a trace in AWS X-Ray: one span
+for the request and one for each step, with the model, tokens and cost of every call.
+The request span carries the thread id, the question or the choice, the route and the
+behavior of the reply; its duration is the latency.
+
+```bash
+BSA_TRACING=true docker compose up --build
+```
+
+The traces are in the CloudWatch console under Application Signals, Transaction
+search. X-Ray accepts them once Transaction Search is turned on in the account, and the
+credentials need `xray:PutSpans`.
 
 ## As a library
 
@@ -179,6 +207,8 @@ src/br_stats_agent/
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
   api.py             the HTTP API, streaming server-sent events
+  web/index.html     the web page
+  tracing.py         OpenTelemetry spans sent to AWS X-Ray
   agent/
     README.md        the graph, its nodes and its results
     llm.py           model access through init_chat_model and Bedrock
@@ -231,9 +261,8 @@ benchmark/
     paraphrases.json cached LLM paraphrases
 scripts/             fixture recording
 tests/               suite and fixtures
+Dockerfile           the app image
 ```
 
-The data layer, the ingestion, the search, the evaluation and the agent core are
-implemented.
-`src/br_stats_agent/README.md` lists the layers above them. Outside the package, a
-`Dockerfile` and `infra/` (the Terraform deployment to AWS) are still to come.
+Everything is implemented except the MCP server, listed in
+`src/br_stats_agent/README.md`, and `infra/`, the Terraform deployment to AWS.
