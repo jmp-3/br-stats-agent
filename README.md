@@ -135,7 +135,8 @@ credentials need `xray:PutSpans`.
 ## Deploy to AWS
 
 `infra/` is the Terraform for one ECS Fargate task behind a load balancer, and RDS
-Postgres 17 with pgvector. Both sit in the default VPC's public subnets, with no NAT
+Postgres 17 with pgvector. CloudFront serves the page over HTTPS on a cloudfront.net
+address, and the load balancer accepts requests only from CloudFront. Both sit in the default VPC's public subnets, with no NAT
 gateway. RDS keeps the database password in Secrets Manager, and the task reads it
 from there. The task's role can call Bedrock and send traces to X-Ray.
 
@@ -299,7 +300,7 @@ benchmark/
     paraphrases.json cached LLM paraphrases
 scripts/             fixture recording
 tests/               suite and fixtures
-infra/               Terraform: ECS Fargate, RDS, load balancer, deploy role
+infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, deploy role
 .github/workflows/   checks on every push, and the deploy
 Dockerfile           the app image
 ```

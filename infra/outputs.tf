@@ -1,5 +1,5 @@
 output "url" {
-  value = "http://${aws_lb.app.dns_name}"
+  value = "https://${aws_cloudfront_distribution.app.domain_name}"
 }
 
 output "ecr_repository" {
