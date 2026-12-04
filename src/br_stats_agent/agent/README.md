@@ -78,8 +78,9 @@ Nodes:
   level, the places, the periods and the operation. When no candidate measures what the
   question asks, it says so and the agent refuses.
 - `validate`: the variable, category and level must exist in the table, the places at
-  that level, and the periods in its range. An error goes back to the planner with the
-  message, at most twice. A period after the table's last one is a refusal that names
+  that level, and the periods in its range and in the years the question names. An error
+  goes back to the planner with the message, at most twice, and the retry sees 10
+  candidates instead of 5. A period after the table's last one is a refusal that names
   the latest period and its value.
 - `resolve`: each place name becomes a code. A municipality name found in several
   states pauses the graph with LangGraph's `interrupt` to ask which one, and the user's
@@ -97,13 +98,16 @@ The facts and the values behind them are returned as the answer's `evidence`, wh
 faithfulness judge checks the text against.
 
 Classes and functions:
-- `system.AgentSystem(settings)`: use as `async with`. `answer(question)` returns a harness
-  `Answer`; `run(question, thread_id)` returns the whole graph state, and when the agent
-  asks which place was meant, the question in `text` and the choices in `options`;
-  `resume(thread_id, choice)` goes on with the user's choice.
+- `system.AgentSystem(settings, durable=False)`: use as `async with`. `answer(question)`
+  returns a harness `Answer`; `run(question, thread_id)` returns the whole graph state,
+  and when the agent asks which place was meant, the question in `text` and the choices
+  in `options`; `resume(thread_id, choice)` goes on with the user's choice.
+  `stream(thread_id, question=...)` or `stream(thread_id, choice=...)` yields an `Event`
+  as each node finishes, then the answer or the clarification. With `durable`, the
+  checkpoints are in Postgres, as the API uses them; evaluation runs keep them in memory.
 - `graph.build_graph(deps, checkpointer)` compiles the graph from a `Deps` of the model,
   the searcher, the catalog and the three API clients.
-- `validate.check(catalog, plan, today)` returns the repaired plan, its errors and the
+- `validate.check(catalog, plan, today, question)` returns the repaired plan, its errors and the
   latest period when the plan asks for one not published.
 - `verify.verify(text, facts, points, context)` returns the unsupported numbers and the
   missing facts.
@@ -118,18 +122,50 @@ validator, place resolver or numeric verifier:
 
 | Metric | Baseline | First agent | Agent |
 |---|---|---|---|
-| Numeric accuracy | 2.9% | 56.4% | 72.1% |
-| Correct refusals | 87.8% | 95.1% | 97.6% |
-| False refusals | 33.3% | 24.3% | 15.0% |
-| Clarification recall | 85.0% | 70.0% | 75.0% |
+| Numeric accuracy | 2.9% | 56.4% | 77.1% |
+| Correct refusals | 87.8% | 95.1% | 95.1% |
+| False refusals | 33.3% | 24.3% | 16.4% |
+| Clarification recall | 85.0% | 70.0% | 80.0% |
 | Latest period named, data not available | 0.0% | 0.0% | 76.2% |
-| Latency p95 | 1.60 s | 4.79 s | 4.50 s |
-| Cost per 100 questions | $0.065 | $0.196 | $0.275 |
+| Latency p95 | 1.60 s | 4.79 s | 5.57 s |
+| Cost per 100 questions | $0.065 | $0.196 | $0.319 |
 
-Comparisons rose from 20.0% to 63.3%: the verifier sends back an answer that leaves out
-the difference code computed. Changes over time are now the weakest category, at 53.3%.
-Most other misses are search misses, where the right table is not among the five
-candidates and the planner picks a neighbouring one.
+Comparisons rose from 20.0% to 70.0%: the verifier sends back an answer that leaves out
+the difference code computed.
+
+### Error analysis
+
+I read the 45 wrong answers of a run on the development set
+(`benchmark/runs/error-analysis-before`) and grouped them by cause:
+
+| Cause | Wrong answers |
+|---|---|
+| The table the question needs is not among the 5 candidates, and the planner retries a neighbouring one until it gives up | 13 |
+| The plan's periods are not the question's: another year, or an annual table for a quarter | 9 |
+| A state name fuzzy-matched to a municipality: "Paraíba" to Parnaíba | 2 |
+| Other planner slips: a wrong category, compare for change | the rest |
+
+In 32 of the 45 the expected table was not among the candidates, but some of those
+are a neighbouring table with the same variable, which is not a mistake. The fixes:
+
+- A retry searches for 10 candidates instead of 5. On the development set the expected
+  table is among the first 5 hits for 68% of the questions and among the first 10 for 80%.
+  Taking out place names and numbers before the search moved this by only 1 point.
+- The validator checks that every year of the plan is in the question, that a question
+  about a quarter uses a table with quarters, and reads "202309" in a quarterly table as
+  the 3rd quarter.
+- A name spelled exactly at the other level is not fuzzy-matched.
+
+| Metric | Before | After |
+|---|---|---|
+| Accuracy, all questions | 77.6% | 81.1% |
+| Numeric accuracy | 72.1% | 77.1% |
+| Changes over time | 53.3% | 63.3% |
+| Latency p95 | 4.50 s | 5.57 s |
+| Cost per 100 questions | $0.275 | $0.319 |
+
+Both reports are in `benchmark/runs/error-analysis-before` and
+`benchmark/runs/error-analysis-after`.
 
 ## Example Usage
 
