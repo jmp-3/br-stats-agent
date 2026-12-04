@@ -135,8 +135,7 @@ the difference code computed.
 
 ### Error analysis
 
-I read the 45 wrong answers of a run on the development set
-(`benchmark/runs/error-analysis-before`) and grouped them by cause:
+I read the 45 wrong answers of a run on the development set and grouped them by cause:
 
 | Cause | Wrong answers |
 |---|---|
@@ -163,9 +162,6 @@ are a neighbouring table with the same variable, which is not a mistake. The fix
 | Changes over time | 53.3% | 63.3% |
 | Latency p95 | 4.50 s | 5.57 s |
 | Cost per 100 questions | $0.275 | $0.319 |
-
-Both reports are in `benchmark/runs/error-analysis-before` and
-`benchmark/runs/error-analysis-after`.
 
 ## Example Usage
 
