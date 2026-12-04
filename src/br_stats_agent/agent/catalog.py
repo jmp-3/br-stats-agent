@@ -28,7 +28,8 @@ MAX_CATEGORIES = 80
 # Pretu" finds Ribeirão Preto, "Campinas" does not find Campinas do Sul.
 FUZZY_CUTOFF = 0.85
 
-_STATE_SUFFIX = re.compile(r"^(.*?)\s*(?:\(([A-Za-z]{2})\)|[,-]\s*([A-Za-z]{2}))\s*$")
+_NAME = re.compile(r"[A-ZÀ-Ý][\w'-]*(?:\s+(?:d[aeo]s?\s+)?[A-ZÀ-Ý][\w'-]*)*")
+_STATE_SUFFIX = re.compile(r"^(.*?)\s*(?:\(([A-Za-z]{2})\)|[,-]\s*([A-Za-z]{2})|\s([A-Z]{2}))\s*$")
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class Catalog:
         match = _STATE_SUFFIX.match(name.strip())
         state = None
         if match:
-            name, state = match.group(1), (match.group(2) or match.group(3)).upper()
+            name, state = match.group(1), _acronym(match)
         if level == "n3":
             acronym = [s for s in self.states if s.state == name.strip().upper()]
             if acronym:
@@ -103,16 +104,33 @@ class Catalog:
         match = _STATE_SUFFIX.match(name.strip())
         if not match:
             return name
-        acronym = (match.group(2) or match.group(3)).upper()
+        acronym = _acronym(match)
         state = next((s for s in self.states if s.state == acronym), None)
         named = re.search(rf"\b{acronym}\b", question) or (
             state is not None and normalize(state.name) in normalize(question)
         )
         return name if named else match.group(1)
 
+    def named_in(self, question: str) -> list[str]:
+        """The states and municipalities a question writes with a capital letter."""
+        return [
+            match.group(0)
+            for match in _NAME.finditer(question)
+            if normalize(match.group(0)) != "brasil"
+            and (len(match.group(0)) > 2 or match.group(0).isupper())
+            and (
+                self.places(match.group(0), "n3", fuzzy=False)
+                or self.places(match.group(0), "n6", fuzzy=False)
+            )
+        ]
+
     def region_states(self, region: str) -> list[Place]:
         acronyms = [a for a, n in REGION_NAMES.items() if normalize(n) == normalize(region)]
         return [s for s in self.states if s.region in acronyms]
+
+
+def _acronym(match: re.Match[str]) -> str:
+    return (match.group(2) or match.group(3) or match.group(4)).upper()
 
 
 def _describe_table(table: TableMetadata) -> str:

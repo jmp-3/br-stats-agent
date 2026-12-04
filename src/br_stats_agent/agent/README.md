@@ -47,6 +47,7 @@ agent module is structured in the following way:
     ├── graph.py
     ├── llm.py
     ├── plan.py
+    ├── subjects.py
     ├── system.py
     ├── validate.py
     ├── verify.py
@@ -60,7 +61,9 @@ Files:
   Postgres once. It describes the candidate tables to the planner and resolves place
   names to codes, with fuzzy matching for misspelled names.
 - `validate.py`: checks a plan against the table metadata, and repairs what code can:
-  a period written "2025Q2", "Brasil" given as a place.
+  a period written "2025Q2", "Brasil" given as a place or as the area of a ranking, a
+  category's id given as the classification, and a rate already accumulated in the year
+  asked to accumulate, which is read in December instead.
 - `compute.py`: values, differences, rankings, changes and accumulations, in pandas.
 - `verify.py`: checks that every number in an answer comes from the data and that every
   computed fact is in it.
@@ -78,7 +81,9 @@ Nodes:
   level, the places, the periods and the operation. When no candidate measures what the
   question asks, it says so and the agent refuses.
 - `validate`: the variable, category and level must exist in the table, the places at
-  that level, and the periods in its range and in the years the question names. An error
+  that level, and the periods in its range and in the years the question names. A number
+  index answers only a question about the index, a change or an accumulation; a quarter
+  is not answered with one of its months; a ranking has one period. An error
   goes back to the planner with the message, at most twice, and the retry sees 10
   candidates instead of 5. A period after the table's last one is a refusal that names
   the latest period and its value.
@@ -111,7 +116,8 @@ Classes and functions:
   latest period when the plan asks for one not published.
 - `verify.verify(text, facts, points, context)` returns the unsupported numbers and the
   missing facts.
-- `compute.compute(operation, points)` returns the `Fact`s of an operation.
+- `compute.compute(operation, points, top)` returns the `Fact`s of an operation; a
+  ranking lists `top` places, 3 when the question gives no number.
 - `catalog.load_catalog(pool, scope)` and `Catalog.places(name, level)`.
 
 ## Results

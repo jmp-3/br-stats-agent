@@ -298,7 +298,7 @@ def test_a_state_name_is_not_taken_for_a_close_municipality() -> None:
         (
             _plan(["Bahia"], level="n3", periods=["2022"]),
             "População da Bahia no 2º trimestre de 2022",
-            "The question asks about a quarter, but table 4709 is annual",
+            "The question asks about a quarter, but table 4709 is anual",
         ),
     ],
 )

@@ -49,6 +49,9 @@ class QueryPlan(BaseModel):
         description="For a ranking: the region whose states are ranked (Norte, Nordeste, "
         "Sudeste, Sul, Centro-Oeste) or the state whose municipalities are ranked",
     )
+    top: int | None = Field(
+        default=None, description='For a ranking: how many places it asks for, 5 in "os 5 maiores"'
+    )
     periods: list[str] = Field(
         default_factory=list,
         description='SIDRA period ids: "2022" for a year, "202403" for March 2024 in a '

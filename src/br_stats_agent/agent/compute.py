@@ -17,6 +17,9 @@ from br_stats_agent.evals.wording import Place
 
 _CENT = Decimal("0.01")
 
+RANKED = 3
+MAX_RANKED = 30
+
 
 @dataclass(frozen=True)
 class Point:
@@ -62,7 +65,7 @@ def _label(row: pd.Series) -> str:
     return ", ".join(part for part in (row["place"], row["period_label"]) if part)
 
 
-def compute(operation: Operation, points: Sequence[Point]) -> list[Fact]:
+def compute(operation: Operation, points: Sequence[Point], top: int | None = None) -> list[Fact]:
     if not points:
         raise ComputeError("no values")
     frame = _frame(points)
@@ -84,7 +87,8 @@ def compute(operation: Operation, points: Sequence[Point]) -> list[Fact]:
         if ordered["value"].iloc[0] == ordered["value"].iloc[1]:
             raise ComputeError("two places tie for first")
         return [
-            Fact(_label(row), row["value"], row["unit"]) for _, row in ordered.head(3).iterrows()
+            Fact(_label(row), row["value"], row["unit"])
+            for _, row in ordered.head(min(top or RANKED, MAX_RANKED)).iterrows()
         ]
     if operation == "change":
         if frame["period"].nunique() != 2 or len(frame) != 2:
