@@ -11,6 +11,7 @@ from br_stats_agent.evals.questions import GeneratedQuestion, PlaceRef
 
 STATES = [
     StateName("BA", "Bahia"),
+    StateName("CE", "Ceará"),
     StateName("PA", "Pará"),
     StateName("PE", "Pernambuco"),
     StateName("SP", "São Paulo"),
@@ -18,24 +19,26 @@ STATES = [
 
 
 def test_a_faithful_paraphrase_passes() -> None:
-    template = "Qual era a taxa de desocupação na Bahia no 2º trimestre de 2025?"
-    paraphrase = "Quanto estava o desemprego na bahia no 2º tri de 2025?"
-    assert missing_terms(template, paraphrase, ["Bahia"], STATES) == []
+    template = "Qual era a taxa de desocupação no estado de São Paulo no 2º trimestre de 2025?"
+    paraphrase = "Quanto estava o desemprego no estado de são paulo no 2º tri de 2025?"
+    assert missing_terms(template, paraphrase, ["São Paulo"], STATES) == []
 
 
 def test_numbers_written_as_words_are_caught() -> None:
-    template = "Qual era a taxa de desocupação na Bahia no 2º trimestre de 2025?"
-    paraphrase = "Qual foi a taxa de desemprego na Bahia no segundo trimestre de 2025?"
-    assert missing_terms(template, paraphrase, ["Bahia"], STATES) == ["number 2"]
+    template = "Qual era a taxa de desocupação no estado de São Paulo no 2º trimestre de 2025?"
+    paraphrase = (
+        "Qual foi a taxa de desemprego no estado de São Paulo no segundo trimestre de 2025?"
+    )
+    assert missing_terms(template, paraphrase, ["São Paulo"], STATES) == ["number 2"]
 
 
 def test_a_lost_month_place_or_state_is_caught() -> None:
-    template = "Qual era o PIB em Campinas (SP) em março de 2024?"
+    template = "Qual era o PIB em Fortaleza (CE) em março de 2024?"
     paraphrase = "Qual era o PIB em 2024?"
-    assert missing_terms(template, paraphrase, ["Campinas"], STATES) == [
+    assert missing_terms(template, paraphrase, ["Fortaleza"], STATES) == [
         "month março",
-        "place Campinas",
-        "state SP",
+        "place Fortaleza",
+        "state CE",
     ]
 
 
@@ -65,9 +68,9 @@ def test_the_previous_year_and_the_count_of_places_may_be_added() -> None:
     spelled_out = "Qual foi a variação do PIB no 2º trimestre de 2021 frente ao de 2020?"
     assert missing_terms(year_on_year, spelled_out, [], STATES) == []
 
-    pair = "A taxa de desocupação em 2024 foi maior na Bahia ou em Pernambuco?"
-    counted = "Em qual dos 2 estados o desemprego foi maior em 2024, Bahia ou Pernambuco?"
-    assert missing_terms(pair, counted, ["Bahia", "Pernambuco"], STATES) == []
+    pair = "A taxa de desocupação em 2024 foi maior no estado de São Paulo ou em Pernambuco?"
+    counted = "Em qual dos 2 estados o desemprego foi maior em 2024, São Paulo ou Pernambuco?"
+    assert missing_terms(pair, counted, ["São Paulo", "Pernambuco"], STATES) == []
 
 
 def test_the_style_depends_only_on_the_template() -> None:
@@ -86,7 +89,7 @@ def _question(template: str, places: list[str]) -> GeneratedQuestion:
         classification=None,
         category_id=None,
         level="n3",
-        places=[PlaceRef(level="n3", code="29", name=name) for name in places],
+        places=[PlaceRef(level="n3", code="35", name=name) for name in places],
         periods=["202502"],
         queries=[],
         observations=[],
@@ -106,17 +109,17 @@ class ScriptedModel:
         return self.replies.pop(0)
 
 
-TEMPLATE = "Qual era a taxa de desocupação na Bahia no 2º trimestre de 2025?"
+TEMPLATE = "Qual era a taxa de desocupação no estado de São Paulo no 2º trimestre de 2025?"
 
 
 async def test_a_rejected_paraphrase_is_asked_for_again_with_the_reason(tmp_path: Path) -> None:
     model = ScriptedModel(
-        "Desemprego na Bahia no segundo trimestre de 2025?",
-        "Desemprego na Bahia no 2º trimestre de 2025?",
+        "Desemprego no estado de São Paulo no segundo trimestre de 2025?",
+        "Desemprego no estado de São Paulo no 2º trimestre de 2025?",
     )
     paraphraser = Paraphraser(model, "m", STATES, cache_path=tmp_path / "cache.json")
-    [result] = await paraphraser.paraphrase_all([_question(TEMPLATE, ["Bahia"])])
-    assert result.question == "Desemprego na Bahia no 2º trimestre de 2025?"
+    [result] = await paraphraser.paraphrase_all([_question(TEMPLATE, ["São Paulo"])])
+    assert result.question == "Desemprego no estado de São Paulo no 2º trimestre de 2025?"
     assert result.template_question == TEMPLATE
     assert result.paraphrase_style == style_for(TEMPLATE)
     assert "It lost or added: number 2." in model.prompts[1]
@@ -125,24 +128,24 @@ async def test_a_rejected_paraphrase_is_asked_for_again_with_the_reason(tmp_path
 async def test_two_failures_keep_the_template(tmp_path: Path) -> None:
     model = ScriptedModel("Desemprego em 2025?", None)
     paraphraser = Paraphraser(model, "m", STATES, cache_path=tmp_path / "cache.json")
-    [result] = await paraphraser.paraphrase_all([_question(TEMPLATE, ["Bahia"])])
+    [result] = await paraphraser.paraphrase_all([_question(TEMPLATE, ["São Paulo"])])
     assert result.question == TEMPLATE
     assert result.paraphrase_style is None
 
 
 async def test_a_cached_paraphrase_costs_no_request(tmp_path: Path) -> None:
     cache = tmp_path / "cache.json"
-    first = ScriptedModel("Desemprego na Bahia no 2º trimestre de 2025?")
+    first = ScriptedModel("Desemprego no estado de São Paulo no 2º trimestre de 2025?")
     await Paraphraser(first, "m", STATES, cache_path=cache).paraphrase_all(
-        [_question(TEMPLATE, ["Bahia"])]
+        [_question(TEMPLATE, ["São Paulo"])]
     )
     assert len(json.loads(cache.read_text(encoding="utf-8"))) == 1
 
     second = ScriptedModel()
     [result] = await Paraphraser(second, "m", STATES, cache_path=cache).paraphrase_all(
-        [_question(TEMPLATE, ["Bahia"])]
+        [_question(TEMPLATE, ["São Paulo"])]
     )
-    assert result.question == "Desemprego na Bahia no 2º trimestre de 2025?"
+    assert result.question == "Desemprego no estado de São Paulo no 2º trimestre de 2025?"
     assert second.prompts == []
 
 

@@ -22,6 +22,8 @@ dependencies = [
     "fastapi>=0.165.1",
     "uvicorn>=0.55.0",
     "langgraph-checkpoint-postgres>=3.2.1",
+    "opentelemetry-sdk>=1.45.3",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.3",
 ]
 
 [project.scripts]
@@ -45,6 +47,7 @@ dev = [
     "respx>=0.22.0",
     "ruff>=0.17.3",
     "types-pyyaml>=6.0.12.20261122",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [tool.ruff]

@@ -1,4 +1,4 @@
-# Postgres with pgvector.
+# Postgres with pgvector, and the app on http://localhost:8000.
 services:
   db:
     image: pgvector/pgvector:pg17
@@ -19,6 +19,21 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      BSA_DATABASE_URL: postgresql://bsa:bsa@db:5432/bsa
+      BSA_TRACING: ${BSA_TRACING:-false}
+      AWS_PROFILE: ${AWS_PROFILE:-default}
+    volumes:
+      # Bedrock and X-Ray credentials from the host.
+      - ~/.aws:/home/app/.aws:ro
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   db_data:

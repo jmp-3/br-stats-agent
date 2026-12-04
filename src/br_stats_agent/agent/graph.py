@@ -24,6 +24,7 @@ from br_stats_agent.agent.compute import ComputeError, Fact, Point, compute
 from br_stats_agent.agent.format import number
 from br_stats_agent.agent.llm import Llm
 from br_stats_agent.agent.plan import QueryPlan, Route
+from br_stats_agent.agent.subjects import tables_for
 from br_stats_agent.agent.validate import WHOLE, check, level_of, sidra_period
 from br_stats_agent.agent.verify import template, verify
 from br_stats_agent.evals.harness import Usage
@@ -34,6 +35,7 @@ from br_stats_agent.ibge.agregados import TableMetadata
 from br_stats_agent.ibge.sidra import SidraQuery
 from br_stats_agent.search.hybrid import Searcher, SearchHit
 from br_stats_agent.text import normalize
+from br_stats_agent.tracing import traced
 
 Behavior = Literal["answer", "clarify", "refuse"]
 Verification = Literal["model", "model retry", "template"]
@@ -41,6 +43,7 @@ Verification = Literal["model", "model retry", "template"]
 SEARCH_LIMIT = 5
 # A retry sees more candidates: the table the question needs is often 6th to 10th.
 RETRY_SEARCH_LIMIT = 10
+WIDE_SEARCH_LIMIT = 50
 
 # The planner's first try and two retries; the answer's first try and one retry.
 PLAN_ATTEMPTS = 3
@@ -67,6 +70,8 @@ sector or other breakdown the question asks about, or the total when it names no
 - compare: the same period in two places. change: one place in two periods.
 - rank_highest or rank_lowest: leave places empty and set `within` to the region whose \
 states are ranked, or to the state whose municipalities are ranked.
+- A rate for one month, as "IPCA de dezembro de 2024", is the monthly change, not \
+the change accumulated in the year or in 12 months.
 - accumulate: the change of a number index over one calendar year, as "IPCA acumulado \
 em 2024". Use the index variable and give only the year.
 - SGS: the series code and the day. Focus: the indicator as listed, the collection date \
@@ -170,15 +175,12 @@ def build_graph(
         return {"behavior": "refuse", "text": OUT_OF_SCOPE}
 
     async def search(state: AgentState) -> AgentState:
-        hits = await deps.searcher.search(state["question"], limit=SEARCH_LIMIT, scope_only=True)
-        return {"hits": hits}
+        return {"hits": await _search(deps, state["question"], SEARCH_LIMIT)}
 
     async def plan(state: AgentState) -> AgentState:
         hits = state["hits"]
         if state.get("errors") and len(hits) <= SEARCH_LIMIT:
-            hits = await deps.searcher.search(
-                state["question"], limit=RETRY_SEARCH_LIMIT, scope_only=True
-            )
+            hits = await _search(deps, state["question"], RETRY_SEARCH_LIMIT)
         candidates = deps.catalog.describe(hits)
         if not candidates:
             return {
@@ -259,7 +261,7 @@ def build_graph(
             if state.get("latest"):
                 return {"behavior": "refuse", "text": await _unpublished(deps, state)}
             points, source = await _fetch(deps, plan, places)
-            facts = compute(plan.operation, points)
+            facts = compute(plan.operation, points, plan.top)
         except _NoData as empty:
             if state["plan_attempts"] < PLAN_ATTEMPTS:
                 return {"errors": [empty.error]}
@@ -301,15 +303,19 @@ def build_graph(
         return "behavior" in state
 
     graph = StateGraph(AgentState)
-    graph.add_node("route", route)
-    graph.add_node("refuse", refuse)
-    graph.add_node("search", search)
-    graph.add_node("plan", plan)
-    graph.add_node("validate", validate)
-    graph.add_node("resolve", resolve)
-    graph.add_node("fetch", fetch)
-    graph.add_node("answer", answer)
-    graph.add_node("verify", check_numbers)
+    nodes = {
+        "route": route,
+        "refuse": refuse,
+        "search": search,
+        "plan": plan,
+        "validate": validate,
+        "resolve": resolve,
+        "fetch": fetch,
+        "answer": answer,
+        "verify": check_numbers,
+    }
+    for name, node in nodes.items():
+        graph.add_node(name, traced(name, node))
     graph.add_edge(START, "route")
     graph.add_conditional_edges(
         "route",
@@ -337,6 +343,21 @@ def build_graph(
     )
     graph.add_edge("refuse", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+async def _search(deps: Deps, question: str, limit: int) -> list[SearchHit]:
+    tables = tables_for(question, deps.catalog)
+    if not tables:
+        return await deps.searcher.search(question, limit=limit, scope_only=True)
+    hits = await deps.searcher.search(question, limit=WIDE_SEARCH_LIMIT, scope_only=True)
+    found = [hit for hit in hits if hit.kind == "sidra" and int(hit.source_id) in tables]
+    seen = {int(hit.source_id) for hit in found}
+    found += [
+        SearchHit("sidra", str(table), deps.catalog.tables[table].name, True, False, 0.0)
+        for table in tables
+        if table not in seen
+    ]
+    return found[:limit]
 
 
 def _choose(catalog: Catalog, options: list[Place], choice: str) -> Place | None:

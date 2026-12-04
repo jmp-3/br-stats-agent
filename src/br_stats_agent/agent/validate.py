@@ -12,6 +12,8 @@ from datetime import date
 
 from br_stats_agent.agent.catalog import Catalog
 from br_stats_agent.agent.plan import QueryPlan
+from br_stats_agent.agent.subjects import check_tables, tables_for
+from br_stats_agent.evals.wording import MONTHS
 from br_stats_agent.text import normalize
 
 # The category that stands for the whole when a question names no breakdown.
@@ -39,11 +41,15 @@ class Check:
 
 
 def check(catalog: Catalog, plan: QueryPlan, today: date, question: str = "") -> Check:
+    tables = tables_for(question, catalog)
     if plan.source == "sgs":
-        return Check(plan, _check_sgs(catalog, plan, today))
+        return Check(plan, check_tables(tables, None, None) + _check_sgs(catalog, plan, today))
     if plan.source == "focus":
-        return Check(plan, _check_focus(catalog, plan, today))
-    return _check_sidra(catalog, _repair(catalog, plan), question)
+        return Check(plan, check_tables(tables, None, None) + _check_focus(catalog, plan, today))
+    plan = _repair(catalog, plan)
+    result = _check_sidra(catalog, plan, question)
+    errors = check_tables(tables, plan.table, plan.category) + result.errors
+    return Check(result.plan, errors, result.latest if not errors else None)
 
 
 def sidra_period(raw: str, frequency: str) -> str:
@@ -83,16 +89,42 @@ def level_of(catalog: Catalog, plan: QueryPlan) -> str:
     return "n3" if catalog.places(plan.places[0], "n3") else "n6"
 
 
+def is_index(unit: str | None) -> bool:
+    return normalize(unit or "").replace("-", " ").startswith("numero indice")
+
+
 def _repair(catalog: Catalog, plan: QueryPlan) -> QueryPlan:
-    """Fix what code can fix without asking the model: "Brasil" written as a place, and
-    periods in another shape."""
+    """Fix what code can fix without asking the model: "Brasil" written as a place or as
+    the area of a ranking, periods in another shape, a category's id given as the
+    classification, and a variable already accumulated in the year asked to accumulate."""
     update: dict[str, object] = {}
     places = [name for name in plan.places if normalize(name) != "brasil"]
     if len(places) < len(plan.places) and not places:
         update.update(places=[], level="n1")
-    if plan.table in catalog.tables:
-        frequency = catalog.frequency(plan.table)
-        update["periods"] = [sidra_period(p, frequency) for p in plan.periods]
+    if plan.within and normalize(plan.within) in ("brasil", "o brasil", "pais", "o pais"):
+        update["within"] = None
+    table = catalog.tables.get(plan.table or 0)
+    if table is None:
+        return plan.model_copy(update=update)
+    frequency = catalog.frequency(table.id)
+    periods = [sidra_period(p, frequency) for p in plan.periods]
+    update["periods"] = periods
+    classifications = {c.id for c in table.classifications}
+    for classification in table.classifications:
+        ids = {c.id for c in classification.categories}
+        if plan.classification not in classifications and plan.classification in ids:
+            category = plan.category if plan.category in ids else plan.classification
+            update.update(classification=classification.id, category=category)
+    variable = next((v for v in table.variables if v.id == plan.variable), None)
+    year_end = {"mensal": "12", "trimestral": "04"}.get(frequency)
+    if (
+        plan.operation == "accumulate"
+        and variable is not None
+        and "acumulada no ano" in normalize(variable.name)
+        and year_end
+        and periods
+    ):
+        update.update(operation="value", periods=[f"{periods[0][:4]}{year_end}"])
     return plan.model_copy(update=update)
 
 
@@ -111,7 +143,9 @@ def _check_sidra(catalog: Catalog, plan: QueryPlan, question: str) -> Check:
             + ", ".join(str(v) for v in sorted(variables))
             + "."
         )
+    errors += _check_variable(catalog, plan, question)
     errors += _check_category(catalog, plan)
+    errors += _check_month_of_quarter(catalog, plan, question)
     level = level_of(catalog, plan)
     levels = (
         [c.lower() for c in table.territorial_levels.all_codes()]
@@ -124,10 +158,39 @@ def _check_sidra(catalog: Catalog, plan: QueryPlan, question: str) -> Check:
             "Choose a candidate table that has the level the question needs."
         )
     else:
-        errors += _check_places(catalog, plan, level)
+        errors += _check_places(catalog, plan, level, question)
     period_errors, latest = _check_periods(catalog, plan)
     errors += period_errors or _check_question_periods(catalog, plan, question)
     return Check(plan, errors, latest if not errors else None)
+
+
+def _check_variable(catalog: Catalog, plan: QueryPlan, question: str) -> list[str]:
+    """A number index answers a question about the index, a change or an accumulation;
+    any other question asks for one of the table's percent changes."""
+    table = catalog.tables[plan.table or 0]
+    variable = next((v for v in table.variables if v.id == plan.variable), None)
+    if variable is None:
+        return []
+    indexes = [v for v in table.variables if is_index(v.unit)]
+    if plan.operation == "accumulate" and not is_index(variable.unit):
+        return [
+            f"accumulate needs a number index variable; table {table.id} has "
+            + (", ".join(f"{v.id} {v.name}" for v in indexes) or "none")
+            + "."
+        ]
+    if (
+        is_index(variable.unit)
+        and plan.operation in ("value", "compare", "rank_highest", "rank_lowest")
+        and not re.search(r"\bindice\b", normalize(question))
+    ):
+        changes = [v for v in table.variables if (v.unit or "").strip() == "%"]
+        return [
+            f"Variable {variable.id} is a number index, which the question does not ask "
+            "for; use the variable of the change it asks about: "
+            + "; ".join(f"{v.id} {v.name}" for v in changes)
+            + "."
+        ]
+    return []
 
 
 def _check_category(catalog: Catalog, plan: QueryPlan) -> list[str]:
@@ -141,7 +204,9 @@ def _check_category(catalog: Catalog, plan: QueryPlan) -> list[str]:
             return []
         return [
             f"Table {table.id} needs a category of classification {classification.id} "
-            f"{classification.name}."
+            f"{classification.name}: "
+            + "; ".join(f"{c.id} {c.name}" for c in classification.categories[:20])
+            + "."
         ]
     ids = {c.id for classification in table.classifications for c in classification.categories}
     if plan.category in ids or plan.classification in ids:
@@ -149,7 +214,30 @@ def _check_category(catalog: Catalog, plan: QueryPlan) -> list[str]:
     return [f"Category {plan.category} is not in any classification of table {table.id}."]
 
 
-def _check_places(catalog: Catalog, plan: QueryPlan, level: str) -> list[str]:
+def _check_month_of_quarter(catalog: Catalog, plan: QueryPlan, question: str) -> list[str]:
+    """A quarterly table may break a quarter into its months; a question that names no
+    month asks for the whole quarter."""
+    words = set(re.findall(r"[a-z]+", normalize(question)))
+    if words & {"mes", *(normalize(month) for month in MONTHS)}:
+        return []
+    for classification in catalog.tables[plan.table or 0].classifications:
+        by_id = {c.id: c for c in classification.categories}
+        chosen = by_id.get(plan.category or -1)
+        whole = next((c for c in by_id.values() if normalize(c.name).startswith("total do")), None)
+        if (
+            chosen
+            and whole
+            and normalize(chosen.name).startswith("no ")
+            and "mes" in normalize(chosen.name)
+        ):
+            return [
+                f"Category {chosen.id} {chosen.name} is one month; the question asks for the "
+                f"whole period: use category {whole.id} {whole.name}."
+            ]
+    return []
+
+
+def _check_places(catalog: Catalog, plan: QueryPlan, level: str, question: str) -> list[str]:
     if plan.operation in ("rank_highest", "rank_lowest"):
         within = plan.within or ""
         if level == "n3" and within and not catalog.region_states(within):
@@ -160,6 +248,9 @@ def _check_places(catalog: Catalog, plan: QueryPlan, level: str) -> list[str]:
     if level == "n1":
         if plan.places:
             return [f"Level n1 is Brasil; give the level of {', '.join(plan.places)}."]
+        named = catalog.named_in(question)
+        if named:
+            return [f"The question names {', '.join(named)}: give it in places, with its level."]
         return []
     if not plan.places:
         return [f"Level {level} needs the places the question names."]
@@ -193,6 +284,11 @@ def _check_periods(catalog: Catalog, plan: QueryPlan) -> tuple[list[str], str | 
         return ["Give the period the question asks about."], None
     if plan.operation == "change" and len(plan.periods) != 2:
         return ["change needs exactly two periods."], None
+    if plan.operation in ("rank_highest", "rank_lowest") and len(plan.periods) != 1:
+        return [
+            "A ranking needs exactly one period; for a whole year, choose a candidate "
+            "table with annual periods."
+        ], None
     if plan.operation == "accumulate":
         year = plan.periods[0][:4]
         asked = [f"{int(year) - 1}12", f"{year}12"] if frequency == "mensal" else [year]
@@ -217,10 +313,11 @@ def _check_question_periods(catalog: Catalog, plan: QueryPlan, question: str) ->
     a table with quarters."""
     table = catalog.tables[plan.table or 0]
     errors = []
-    if _QUARTER.search(normalize(question)) and catalog.frequency(table.id) == "anual":
+    frequency = catalog.frequency(table.id)
+    if _QUARTER.search(normalize(question)) and frequency in ("anual", "mensal"):
         errors.append(
-            f"The question asks about a quarter, but table {table.id} is annual; choose a "
-            "candidate table with quarters."
+            f"The question asks about a quarter, but table {table.id} is {frequency}; choose "
+            "a candidate table with quarters."
         )
     asked = {match.group(0) for match in _YEAR.finditer(question)}
     years = sorted({p[:4] for p in plan.periods[: 1 if plan.operation == "accumulate" else None]})

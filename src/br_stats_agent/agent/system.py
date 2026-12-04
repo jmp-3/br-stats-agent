@@ -33,6 +33,7 @@ from br_stats_agent.ibge.sidra import SidraClient
 from br_stats_agent.scope import load_scope
 from br_stats_agent.search.embeddings import TitanEmbedder
 from br_stats_agent.search.hybrid import Searcher
+from br_stats_agent.tracing import finish, request_span, setup_tracing
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,8 @@ class AgentSystem:
 
     async def __aenter__(self) -> Self:
         settings = self._settings
+        if settings.tracing:
+            setup_tracing(settings.aws_region)
         pool = await self._stack.enter_async_context(open_pool(settings.database_url))
         cache = PostgresResponseCache(pool, ttl_seconds=settings.cache_ttl_seconds)
 
@@ -105,13 +108,20 @@ class AgentSystem:
     async def run(self, question: str, thread_id: str | None = None) -> AgentState:
         """The final state, or, when the graph asks which place was meant, the state so
         far with the question in `text` and the choices in `options`."""
-        config = {"configurable": {"thread_id": thread_id or uuid4().hex}}
-        return _settled(await self._graph.ainvoke({"question": question, "usage": []}, config))
+        thread_id = thread_id or uuid4().hex
+        config = {"configurable": {"thread_id": thread_id}}
+        with request_span(thread_id, question=question) as span:
+            state = await self._graph.ainvoke({"question": question, "usage": []}, config)
+            finish(span, state)
+        return _settled(state)
 
     async def resume(self, thread_id: str, choice: str) -> AgentState:
         """Go on after a clarification question with the user's choice."""
         config = {"configurable": {"thread_id": thread_id}}
-        return _settled(await self._graph.ainvoke(Command(resume=choice), config))
+        with request_span(thread_id, choice=choice) as span:
+            state = await self._graph.ainvoke(Command(resume=choice), config)
+            finish(span, state)
+        return _settled(state)
 
     def stream(
         self, thread_id: str, *, question: str | None = None, choice: str | None = None
@@ -133,14 +143,22 @@ async def stream_events(graph: Any, payload: Any, thread_id: str) -> AsyncIterat
     """The graph's steps as events, then the verified answer. The answer's text is not
     streamed token by token: the verifier may still reject it."""
     config = {"configurable": {"thread_id": thread_id}}
-    async for update in graph.astream(payload, config, stream_mode="updates"):
-        for node, values in update.items():
-            if node == "__interrupt__":
-                question = values[0].value
-                yield Event("clarify", {"thread_id": thread_id, **question})
-                return
-            yield Event("step", {"node": node, **_step_detail(node, values or {})})
-    state = (await graph.aget_state(config)).values
+    asked = (
+        {"choice": payload.resume}
+        if isinstance(payload, Command)
+        else {"question": payload["question"]}
+    )
+    with request_span(thread_id, **asked) as span:
+        async for update in graph.astream(payload, config, stream_mode="updates"):
+            for node, values in update.items():
+                if node == "__interrupt__":
+                    span.set_attribute("bsa.behavior", "clarify")
+                    question = values[0].value
+                    yield Event("clarify", {"thread_id": thread_id, **question})
+                    return
+                yield Event("step", {"node": node, **_step_detail(node, values or {})})
+        state = (await graph.aget_state(config)).values
+        finish(span, state)
     yield Event(
         "answer",
         {
