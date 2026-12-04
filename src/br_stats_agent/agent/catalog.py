@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from difflib import get_close_matches
+from functools import cached_property
 
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
@@ -20,6 +23,10 @@ LEVELS = ("n1", "n3", "n6")
 # Enough of a classification for the planner to pick a category, without letting PAM's
 # crop list fill the prompt.
 MAX_CATEGORIES = 80
+
+# How close a misspelled name must be to a real one, from difflib's ratio: "Ribeirao
+# Pretu" finds Ribeirão Preto, "Campinas" does not find Campinas do Sul.
+FUZZY_CUTOFF = 0.85
 
 _STATE_SUFFIX = re.compile(r"^(.*?)\s*(?:\(([A-Za-z]{2})\)|[,-]\s*([A-Za-z]{2}))\s*$")
 
@@ -57,24 +64,49 @@ class Catalog:
         return blocks
 
     def places(self, name: str, level: str) -> list[Place]:
-        """Every place the name can mean at the level. A municipality may carry its state:
-        "Campinas (SP)", "Campinas, SP"."""
+        """Every place the name can mean at the level, or the closest name when none is
+        spelled that way. A municipality may carry its state: "Campinas (SP)", "Campinas, SP"."""
         if level == "n1":
             return [BRAZIL]
         match = _STATE_SUFFIX.match(name.strip())
         state = None
         if match:
             name, state = match.group(1), (match.group(2) or match.group(3)).upper()
-        wanted = normalize(name)
         if level == "n3":
-            return [
-                s for s in self.states if normalize(s.name) == wanted or s.state == name.upper()
-            ]
-        return [
-            m
-            for m in self.municipalities
-            if normalize(m.name) == wanted and (state is None or m.state == state)
-        ]
+            acronym = [s for s in self.states if s.state == name.strip().upper()]
+            if acronym:
+                return acronym
+        by_name = self._by_name.get(level, {})
+        wanted = normalize(name)
+        if wanted not in by_name:
+            close = get_close_matches(wanted, by_name, n=1, cutoff=FUZZY_CUTOFF)
+            if not close:
+                return []
+            wanted = close[0]
+        return [p for p in by_name[wanted] if state is None or p.state == state]
+
+    @cached_property
+    def _by_name(self) -> dict[str, dict[str, list[Place]]]:
+        index: dict[str, dict[str, list[Place]]] = {
+            "n3": defaultdict(list),
+            "n6": defaultdict(list),
+        }
+        for place in (*self.states, *self.municipalities):
+            index[place.level][normalize(place.name)].append(place)
+        return {level: dict(names) for level, names in index.items()}
+
+    def state_named_in(self, name: str, question: str) -> str:
+        """The place name, without a state the question does not name. A model often
+        adds the state it guesses: "Amparo (SP)" for "o PIB de Amparo"."""
+        match = _STATE_SUFFIX.match(name.strip())
+        if not match:
+            return name
+        acronym = (match.group(2) or match.group(3)).upper()
+        state = next((s for s in self.states if s.state == acronym), None)
+        named = re.search(rf"\b{acronym}\b", question) or (
+            state is not None and normalize(state.name) in normalize(question)
+        )
+        return name if named else match.group(1)
 
     def region_states(self, region: str) -> list[Place]:
         acronyms = [a for a, n in REGION_NAMES.items() if normalize(n) == normalize(region)]
