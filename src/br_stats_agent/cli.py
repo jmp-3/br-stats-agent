@@ -9,6 +9,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 import psycopg
 import typer
@@ -617,16 +618,27 @@ def ask(
 
     async def run() -> None:
         async with AgentSystem(get_settings()) as agent:
-            state = await agent.run(question)
+            thread = uuid4().hex
+            state = await agent.run(question, thread)
+            while "options" in state:
+                console.print(f"[bold]clarify[/bold]: {state['text']}")
+                for index, option in enumerate(state["options"], start=1):
+                    console.print(f"  {index}. {option}")
+                choice = typer.prompt("Escolha")
+                state = await agent.resume(thread, choice)
         if show_steps:
             console.print(f"[dim]route: {state.get('destination')}[/dim]")
             if "plan" in state:
                 console.print(f"[dim]plan: {state['plan'].model_dump(exclude_none=True)}[/dim]")
+            if state.get("plan_attempts", 0) > 1:
+                console.print(f"[dim]plan attempts: {state['plan_attempts']}[/dim]")
+            for error in state.get("errors", []):
+                console.print(f"[dim]plan error: {error}[/dim]")
             for fact in state.get("facts", []):
                 console.print(f"[dim]fact: {fact.label} = {fact.value} {fact.unit}[/dim]")
+            if "verification" in state:
+                console.print(f"[dim]answer written by: {state['verification']}[/dim]")
         console.print(f"[bold]{state['behavior']}[/bold]: {state['text']}", markup=True)
-        if "source" in state:
-            console.print(f"[dim]{state['source']}[/dim]")
 
     _run(run())
 

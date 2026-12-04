@@ -22,6 +22,10 @@ class Route(BaseModel):
 class QueryPlan(BaseModel):
     """One request for data, and what to compute from it."""
 
+    answerable: bool = Field(
+        default=True,
+        description="false when no candidate measures what the question asks about",
+    )
     source: Literal["sidra", "sgs", "focus"]
     operation: Operation = Field(
         description="value: one number per place and period. compare: the same period in "

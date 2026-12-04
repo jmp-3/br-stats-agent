@@ -5,9 +5,12 @@ from __future__ import annotations
 from contextlib import AsyncExitStack
 from types import TracebackType
 from typing import Any, Self
+from uuid import uuid4
+
+from langgraph.types import Command
 
 from br_stats_agent.agent.catalog import load_catalog
-from br_stats_agent.agent.graph import AgentState, Deps, build_graph, evidence
+from br_stats_agent.agent.graph import AgentState, Deps, build_graph, evidence, memory_checkpointer
 from br_stats_agent.agent.llm import ChatLlm, Llm
 from br_stats_agent.bcb.olinda import OlindaClient
 from br_stats_agent.bcb.sgs import SgsClient
@@ -60,7 +63,7 @@ class AgentSystem:
             sgs=SgsClient(bcb),
             focus=OlindaClient(olinda),
         )
-        self._graph = build_graph(deps)
+        self._graph = build_graph(deps, memory_checkpointer())
         return self
 
     async def __aexit__(
@@ -71,11 +74,26 @@ class AgentSystem:
     ) -> None:
         await self._stack.aclose()
 
-    async def run(self, question: str) -> AgentState:
-        state: AgentState = await self._graph.ainvoke({"question": question, "usage": []})
-        return state
+    async def run(self, question: str, thread_id: str | None = None) -> AgentState:
+        """The final state, or, when the graph asks which place was meant, the state so
+        far with the question in `text` and the choices in `options`."""
+        config = {"configurable": {"thread_id": thread_id or uuid4().hex}}
+        return _settled(await self._graph.ainvoke({"question": question, "usage": []}, config))
+
+    async def resume(self, thread_id: str, choice: str) -> AgentState:
+        """Go on after a clarification question with the user's choice."""
+        config = {"configurable": {"thread_id": thread_id}}
+        return _settled(await self._graph.ainvoke(Command(resume=choice), config))
 
     async def answer(self, question: str) -> Answer:
         state = await self.run(question)
         reply = Reply(behavior=state["behavior"], text=state["text"])
         return Answer(reply, tuple(state.get("usage", [])), tuple(evidence(state)))
+
+
+def _settled(state: dict[str, Any]) -> AgentState:
+    interrupts = state.pop("__interrupt__", None)
+    if interrupts:
+        question = interrupts[0].value
+        state.update(behavior="clarify", text=question["question"], options=question["options"])
+    return state  # type: ignore[return-value]

@@ -1,25 +1,31 @@
-"""The agent as an explicit LangGraph graph: route, search, plan, fetch, compute, answer.
+"""The agent as an explicit LangGraph graph: route, search, plan, validate, resolve,
+fetch, answer, verify.
 
-The LLM routes, plans and words the answer. Code resolves places, queries the APIs and
-computes every number, so the answer can only state values that came from the data.
+The LLM routes, plans and words the answer. Code checks the plan, resolves places,
+queries the APIs, computes every number and checks every number in the answer.
 """
 
 from __future__ import annotations
 
 import operator
-import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Annotated, Any, Literal, TypedDict
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
 
 from br_stats_agent.agent.catalog import Catalog
 from br_stats_agent.agent.compute import ComputeError, Fact, Point, compute
 from br_stats_agent.agent.format import number
 from br_stats_agent.agent.llm import Llm
 from br_stats_agent.agent.plan import QueryPlan, Route
+from br_stats_agent.agent.validate import WHOLE, check, level_of, sidra_period
+from br_stats_agent.agent.verify import template, verify
 from br_stats_agent.evals.harness import Usage
 from br_stats_agent.evals.questions import LEVEL_LABELS, FocusSource, SgsSource, SidraSource
 from br_stats_agent.evals.wording import BRAZIL, Place, period_name
@@ -30,18 +36,27 @@ from br_stats_agent.search.hybrid import Searcher, SearchHit
 from br_stats_agent.text import normalize
 
 Behavior = Literal["answer", "clarify", "refuse"]
+Verification = Literal["model", "model retry", "template"]
 
 SEARCH_LIMIT = 5
+
+# The planner's first try and two retries; the answer's first try and one retry.
+PLAN_ATTEMPTS = 3
+ANSWER_ATTEMPTS = 2
 
 ROUTER_PROMPT = """You route questions, written in Portuguese, for an assistant that \
 answers with Brazilian official statistics. IBGE covers population, the census, \
 inflation (IPCA), GDP, unemployment and agriculture. Banco Central covers the Selic, \
 the dollar exchange rate and the Focus market expectations. Anything else is out of \
-scope: advice, forecasts, opinions, or data from other institutions."""
+scope: advice, forecasts, opinions, or data from other institutions.
+
+Route by topic only, never by date: a question about a period not published yet goes to \
+its institution, and code answers with the latest period published."""
 
 PLANNER_PROMPT = """You turn a question, written in Portuguese, into one data request. \
 Choose one of the candidate tables, series or indicators listed, and only ids that it \
-lists. Do not compute anything: code fetches the values and does the arithmetic.
+lists. Do not compute anything: code fetches the values and does the arithmetic. When no \
+candidate measures what the question asks about, set answerable to false.
 
 - A municipality is level n6, a state n3, Brasil n1.
 - When the table has a classification, set it and one of its categories: the product, \
@@ -58,7 +73,12 @@ and the target year."""
 ANSWER_PROMPT = """You answer a question about Brazilian official statistics in \
 Brazilian Portuguese, in one to three sentences, using only the facts given. State \
 every fact, differences and changes included, and copy each number exactly as written, \
-with its unit. Name the source. Add no other number, comparison or explanation."""
+with its unit. Add no other number, comparison, explanation or source: code adds the \
+source."""
+
+OUT_OF_SCOPE = (
+    "Essa pergunta está fora do que eu respondo: estatísticas oficiais do IBGE e do Banco Central."
+)
 
 _FOCUS_UNITS = {"IPCA": "%", "Selic": "% a.a.", "Câmbio": "R$/US$", "PIB Total": "%"}
 
@@ -68,11 +88,21 @@ class AgentState(TypedDict, total=False):
     destination: str
     hits: list[SearchHit]
     plan: QueryPlan
+    plan_attempts: int
+    errors: list[str]
+    latest: str | None
+    places: list[Place]
+    chosen: dict[str, Place]
     points: list[Point]
     source: str
     facts: list[Fact]
+    draft: str
+    answer_attempts: int
+    feedback: str
+    verification: Verification
     behavior: Behavior
     text: str
+    options: list[str]
     usage: Annotated[list[Usage], operator.add]
 
 
@@ -86,6 +116,21 @@ class Deps:
     focus: FocusSource
 
 
+# The types the graph state holds, which a checkpoint may read back.
+STATE_TYPES = [
+    ("br_stats_agent.search.hybrid", "SearchHit"),
+    ("br_stats_agent.agent.plan", "QueryPlan"),
+    ("br_stats_agent.evals.wording", "Place"),
+    ("br_stats_agent.agent.compute", "Point"),
+    ("br_stats_agent.agent.compute", "Fact"),
+    ("br_stats_agent.evals.harness", "Usage"),
+]
+
+
+def memory_checkpointer() -> InMemorySaver:
+    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES))
+
+
 class _Stop(Exception):
     """The request cannot go on: the reply says why."""
 
@@ -95,17 +140,28 @@ class _Stop(Exception):
         self.text = text
 
 
-def build_graph(deps: Deps) -> CompiledStateGraph[Any, Any, Any, Any]:
+class _NoData(_Stop):
+    """A valid query that SIDRA has no value for: often a neighbouring table, such as the
+    population estimates for a census year. `error` tells the planner."""
+
+    def __init__(self, error: str) -> None:
+        super().__init__("refuse", "Não há dados publicados para esse período ou lugar.")
+        self.error = error
+
+
+def build_graph(
+    deps: Deps, checkpointer: BaseCheckpointSaver[Any] | None = None
+) -> CompiledStateGraph[Any, Any, Any, Any]:
+    """A clarification question pauses the graph with `interrupt`, which needs the
+    checkpointer to resume it."""
+
     async def route(state: AgentState) -> AgentState:
-        result, usage = await deps.llm.structured(Route, ROUTER_PROMPT, state["question"])
+        prompt = f"Today: {date.today().isoformat()}\n\nQuestion: {state['question']}"
+        result, usage = await deps.llm.structured(Route, ROUTER_PROMPT, prompt)
         return {"destination": result.destination, "usage": [usage]}
 
     async def refuse(state: AgentState) -> AgentState:
-        return {
-            "behavior": "refuse",
-            "text": "Essa pergunta está fora do que eu respondo: estatísticas oficiais do "
-            "IBGE e do Banco Central.",
-        }
+        return {"behavior": "refuse", "text": OUT_OF_SCOPE}
 
     async def search(state: AgentState) -> AgentState:
         hits = await deps.searcher.search(state["question"], limit=SEARCH_LIMIT, scope_only=True)
@@ -123,13 +179,75 @@ def build_graph(deps: Deps) -> CompiledStateGraph[Any, Any, Any, Any]:
             + "\n\n".join(candidates)
             + f"\n\nQuestion: {state['question']}"
         )
+        if state.get("errors"):
+            prompt += (
+                f"\n\nYour previous plan: {state['plan'].model_dump_json(exclude_none=True)}"
+                "\nIt has these errors; correct them:\n- " + "\n- ".join(state["errors"])
+            )
         result, usage = await deps.llm.structured(QueryPlan, PLANNER_PROMPT, prompt)
-        return {"plan": result, "usage": [usage]}
+        attempts = state.get("plan_attempts", 0) + 1
+        update: AgentState = {"plan": result, "plan_attempts": attempts, "usage": [usage]}
+        if not result.answerable:
+            update.update({"behavior": "refuse", "text": OUT_OF_SCOPE})
+        return update
+
+    async def validate(state: AgentState) -> AgentState:
+        result = check(deps.catalog, state["plan"], date.today())
+        if result.errors and state["plan_attempts"] >= PLAN_ATTEMPTS:
+            return {
+                "plan": result.plan,
+                "errors": result.errors,
+                "behavior": "refuse",
+                "text": "Não consegui montar a consulta para essa pergunta.",
+            }
+        return {"plan": result.plan, "errors": result.errors, "latest": result.latest}
+
+    async def resolve(state: AgentState) -> AgentState:
+        plan = state["plan"]
+        level = level_of(deps.catalog, plan)
+        if plan.source != "sidra" or plan.operation in ("rank_highest", "rank_lowest"):
+            return {"places": []}
+        if level == "n1":
+            return {"places": [BRAZIL]}
+        places = []
+        chosen = dict(state.get("chosen", {}))
+        for name in plan.places:
+            name = deps.catalog.state_named_in(name, state["question"])
+            found = deps.catalog.places(name, level)
+            key = f"{level} {normalize(name)}"
+            if len(found) > 1 and key in chosen:
+                found = [chosen[key]]
+            elif len(found) > 1:
+                options = [place.label for place in found]
+                choice = interrupt(
+                    {
+                        "question": f"Há mais de um município chamado {found[0].name}: "
+                        f"{', '.join(options)}. Qual deles?",
+                        "options": options,
+                    }
+                )
+                chosen_place = _choose(deps.catalog, found, str(choice))
+                if chosen_place is None:
+                    return {
+                        "behavior": "refuse",
+                        "text": f"Não reconheci {choice!r} entre {', '.join(options)}.",
+                    }
+                chosen[key] = chosen_place
+                found = [chosen_place]
+            places.extend(found)
+        return {"places": places, "chosen": chosen}
 
     async def fetch(state: AgentState) -> AgentState:
+        plan, places = state["plan"], state["places"]
         try:
-            points, source = await _fetch(deps, state["plan"])
-            facts = compute(state["plan"].operation, points)
+            if state.get("latest"):
+                return {"behavior": "refuse", "text": await _unpublished(deps, state)}
+            points, source = await _fetch(deps, plan, places)
+            facts = compute(plan.operation, points)
+        except _NoData as empty:
+            if state["plan_attempts"] < PLAN_ATTEMPTS:
+                return {"errors": [empty.error]}
+            return {"behavior": empty.behavior, "text": empty.text}
         except _Stop as stop:
             return {"behavior": stop.behavior, "text": stop.text}
         except (ApiError, ComputeError) as exc:
@@ -138,20 +256,44 @@ def build_graph(deps: Deps) -> CompiledStateGraph[Any, Any, Any, Any]:
 
     async def answer(state: AgentState) -> AgentState:
         lines = [f"- {fact.label}: {number(fact.value)} {fact.unit}" for fact in state["facts"]]
-        prompt = (
-            f"Question: {state['question']}\n\nSource: {state['source']}\n\nFacts:\n"
-            + "\n".join(lines)
-        )
+        prompt = f"Question: {state['question']}\n\nFacts:\n" + "\n".join(lines)
+        if state.get("feedback"):
+            prompt += (
+                f"\n\nYour previous answer: {state['draft']}\n{state['feedback']}\nWrite it again."
+            )
         text, usage = await deps.llm.text(ANSWER_PROMPT, prompt)
-        return {"behavior": "answer", "text": text, "usage": [usage]}
+        attempts = state.get("answer_attempts", 0) + 1
+        return {"draft": text, "answer_attempts": attempts, "usage": [usage]}
+
+    async def check_numbers(state: AgentState) -> AgentState:
+        context = f"{state['question']} {state['source']}"
+        verdict = verify(state["draft"], state["facts"], state["points"], context)
+        attempts = state["answer_attempts"]
+        if not verdict.ok and attempts < ANSWER_ATTEMPTS:
+            return {"feedback": verdict.feedback()}
+        how: Verification = "template"
+        text = template(state["facts"])
+        if verdict.ok:
+            text, how = state["draft"], "model" if attempts == 1 else "model retry"
+        return {
+            "behavior": "answer",
+            "text": f"{text}\n\nFonte: {state['source']}",
+            "verification": how,
+        }
+
+    def stopped(state: AgentState) -> bool:
+        return "behavior" in state
 
     graph = StateGraph(AgentState)
     graph.add_node("route", route)
     graph.add_node("refuse", refuse)
     graph.add_node("search", search)
     graph.add_node("plan", plan)
+    graph.add_node("validate", validate)
+    graph.add_node("resolve", resolve)
     graph.add_node("fetch", fetch)
     graph.add_node("answer", answer)
+    graph.add_node("verify", check_numbers)
     graph.add_edge(START, "route")
     graph.add_conditional_edges(
         "route",
@@ -160,14 +302,62 @@ def build_graph(deps: Deps) -> CompiledStateGraph[Any, Any, Any, Any]:
     )
     graph.add_edge("search", "plan")
     graph.add_conditional_edges(
-        "plan", lambda s: END if "behavior" in s else "fetch", [END, "fetch"]
+        "plan", lambda s: END if stopped(s) else "validate", [END, "validate"]
     )
     graph.add_conditional_edges(
-        "fetch", lambda s: END if "behavior" in s else "answer", [END, "answer"]
+        "validate",
+        lambda s: END if stopped(s) else "plan" if s["errors"] else "resolve",
+        [END, "plan", "resolve"],
+    )
+    graph.add_conditional_edges("resolve", lambda s: END if stopped(s) else "fetch", [END, "fetch"])
+    graph.add_conditional_edges(
+        "fetch",
+        lambda s: END if stopped(s) else "plan" if s.get("errors") else "answer",
+        [END, "plan", "answer"],
+    )
+    graph.add_edge("answer", "verify")
+    graph.add_conditional_edges(
+        "verify", lambda s: END if stopped(s) else "answer", [END, "answer"]
     )
     graph.add_edge("refuse", END)
-    graph.add_edge("answer", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
+
+
+def _choose(catalog: Catalog, options: list[Place], choice: str) -> Place | None:
+    """The option a reply names: its label, its number in the list, or its state."""
+    wanted = normalize(choice).strip(" .")
+    for index, place in enumerate(options, start=1):
+        state = next((s for s in catalog.states if s.state == place.state), None)
+        names = {normalize(place.label), str(index), normalize(place.state or "")}
+        if state is not None:
+            names.add(normalize(state.name))
+        if wanted in names:
+            return place
+    return None
+
+
+async def _unpublished(deps: Deps, state: AgentState) -> str:
+    """A refusal that names the table's latest period, and its value where it has one."""
+    plan, latest = state["plan"], state["latest"] or ""
+    table = deps.catalog.tables[plan.table or 0]
+    when = period_name(latest, deps.catalog.frequency(table.id))
+    text = (
+        "Ainda não há dados publicados para esse período. O período mais recente da "
+        f"tabela {table.id} do IBGE é {when}."
+    )
+    if plan.operation in ("rank_highest", "rank_lowest", "accumulate"):
+        return text
+    try:
+        latest_plan = plan.model_copy(update={"operation": "value", "periods": [latest]})
+        points, _ = await _fetch_sidra(deps, latest_plan, state["places"])
+    except (_Stop, ApiError):
+        return text
+    values = "; ".join(
+        f"{p.place.label + ', ' if p.place and p.place.level != 'n1' else ''}"
+        f"{number(p.value)} {p.unit}".strip()
+        for p in points
+    )
+    return f"{text} Nele: {values}."
 
 
 def evidence(state: AgentState) -> list[str]:
@@ -179,59 +369,6 @@ def evidence(state: AgentState) -> list[str]:
     ]
     lines += [f"{f.label}: {f.value} {f.unit}" for f in state.get("facts", [])]
     return lines
-
-
-def sidra_period(raw: str, frequency: str) -> str:
-    """A period as SIDRA writes it, from the ways a model writes one: "2025Q2",
-    "2T2025" or "2025-2" for a quarter, "2024-03" or "03/2024" for a month, and a year
-    alone for the year's last month or quarter."""
-    text = raw.strip().upper()
-    year = re.search(r"(19|20)\d{2}", text)
-    if year is None:
-        return raw
-    rest = (text[: year.start()] + " " + text[year.end() :]).strip(" -/")
-    if frequency == "anual":
-        return year.group(0)
-    if re.fullmatch(r"\d{6}", text):
-        return text
-    number = re.search(r"\d{1,2}", rest)
-    if number is None:
-        # A year alone in a monthly or quarterly table means its last month or quarter.
-        last = {"mensal": "12", "trimestral": "04"}.get(frequency)
-        return f"{year.group(0)}{last}" if last else raw
-    width = 2 if frequency in ("mensal", "trimestral") else 0
-    return f"{year.group(0)}{int(number.group(0)):0{width}d}"
-
-
-def level_of(catalog: Catalog, plan: QueryPlan) -> str:
-    """The plan's level, or the level of its first place when the model left it out."""
-    if plan.level:
-        return plan.level
-    if plan.operation in ("rank_highest", "rank_lowest"):
-        within = plan.within or ""
-        return "n3" if not within or catalog.region_states(within) else "n6"
-    if not plan.places:
-        return "n1"
-    return "n3" if catalog.places(plan.places[0], "n3") else "n6"
-
-
-def _resolve(catalog: Catalog, plan: QueryPlan) -> list[Place]:
-    level = level_of(catalog, plan)
-    if level == "n1":
-        return [BRAZIL]
-    places = []
-    for name in plan.places:
-        found = catalog.places(name, level)
-        if not found:
-            raise _Stop("refuse", f"Não encontrei o lugar {name!r}.")
-        if len(found) > 1:
-            options = ", ".join(place.label for place in found)
-            raise _Stop(
-                "clarify",
-                f"Há mais de um município chamado {found[0].name}: {options}. Qual deles?",
-            )
-        places.extend(found)
-    return places
 
 
 def _ranked(catalog: Catalog, plan: QueryPlan) -> tuple[str, list[Place]]:
@@ -248,15 +385,15 @@ def _ranked(catalog: Catalog, plan: QueryPlan) -> tuple[str, list[Place]]:
     return f"in n3 {state[0].code}", []
 
 
-async def _fetch(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
+async def _fetch(deps: Deps, plan: QueryPlan, places: list[Place]) -> tuple[list[Point], str]:
     if plan.source == "sgs":
         return await _fetch_sgs(deps, plan)
     if plan.source == "focus":
         return await _fetch_focus(deps, plan)
-    return await _fetch_sidra(deps, plan)
+    return await _fetch_sidra(deps, plan, places)
 
 
-async def _fetch_sidra(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
+async def _fetch_sidra(deps: Deps, plan: QueryPlan, places: list[Place]) -> tuple[list[Point], str]:
     catalog = deps.catalog
     if plan.table not in catalog.tables or plan.variable is None or not plan.periods:
         raise _Stop("refuse", "Não consegui montar a consulta para essa pergunta.")
@@ -269,7 +406,7 @@ async def _fetch_sidra(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
     if plan.operation in ("rank_highest", "rank_lowest"):
         locations, _ = _ranked(catalog, plan)
     else:
-        locations = ",".join(place.code for place in _resolve(catalog, plan))
+        locations = ",".join(place.code for place in places)
     classifications = _classifications(catalog.tables[plan.table], plan)
     query = SidraQuery(
         table=str(plan.table),
@@ -291,16 +428,16 @@ async def _fetch_sidra(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
         label = period_name(period, frequency).removeprefix("o ")
         points.append(Point(place, period, label, row.value, row.unit or ""))
     if not points:
-        raise _Stop("refuse", "Não há dados publicados para esse período ou lugar.")
+        asked = ", ".join(p.label for p in places) or plan.within or "Brasil"
+        raise _NoData(
+            f"Table {plan.table} variable {plan.variable} has no value for "
+            f"{', '.join(periods)} in {asked}. Choose another candidate table or variable."
+        )
     table = catalog.tables[plan.table]
     return (
         points,
         f"IBGE, SIDRA tabela {table.id}: {table.name} (https://sidra.ibge.gov.br/tabela/{table.id})",
     )
-
-
-# The category that stands for the whole when a question names no breakdown.
-_WHOLE = ("total", "pib a precos de mercado")
 
 
 def _classifications(table: TableMetadata, plan: QueryPlan) -> dict[str, list[str]]:
@@ -320,7 +457,7 @@ def _classifications(table: TableMetadata, plan: QueryPlan) -> dict[str, list[st
     if classification is None:
         classification = table.classifications[0]
     if category not in {c.id for c in classification.categories}:
-        whole = [c for c in classification.categories if normalize(c.name).startswith(_WHOLE)]
+        whole = [c for c in classification.categories if normalize(c.name).startswith(WHOLE)]
         if not whole:
             raise _Stop("refuse", f"Não sei qual categoria de {classification.name} usar.")
         category = whole[0].id
@@ -340,7 +477,10 @@ async def _fetch_sgs(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
     points = [
         Point(None, o.date.isoformat(), o.date.strftime("%d/%m/%Y"), o.value, unit) for o in found
     ]
-    return points, f"Banco Central, SGS série {plan.series}: {name}"
+    return points, (
+        f"Banco Central, SGS série {plan.series}: {name} "
+        f"(https://api.bcb.gov.br/dados/serie/bcdata.sgs.{plan.series}/dados?formato=json)"
+    )
 
 
 async def _fetch_focus(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
@@ -369,5 +509,5 @@ async def _fetch_focus(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
     unit = _FOCUS_UNITS.get(plan.indicator, "")
     label = f"mediana para {plan.target_year}, coletada em {day.strftime('%d/%m/%Y')}"
     return [Point(None, day.isoformat(), label, row.median, unit)], (
-        f"Banco Central, Relatório Focus: {plan.indicator}"
+        f"Banco Central, Relatório Focus: {plan.indicator} (https://www.bcb.gov.br/publicacoes/focus)"
     )
