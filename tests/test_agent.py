@@ -35,6 +35,7 @@ PARAIBA = Place("n3", "25", "Paraíba", article="a", state="PB", region="NE")
 SAO_PAULO = Place("n3", "35", "São Paulo", state="SP", region="SE")
 CAMPINAS = Place("n6", "3509502", "Campinas", state="SP")
 BOM_JESUS_PI = Place("n6", "2201903", "Bom Jesus", state="PI")
+PARNAIBA = Place("n6", "2207702", "Parnaíba", state="PI")
 BOM_JESUS_RS = Place("n6", "4302303", "Bom Jesus", state="RS")
 
 CENSUS = TableMetadata.model_validate(
@@ -58,7 +59,7 @@ ESTIMATES = TableMetadata.model_validate(
 CATALOG = Catalog(
     tables={4709: CENSUS, 6579: ESTIMATES},
     states=(BAHIA, PERNAMBUCO, SAO_PAULO, PARAIBA),
-    municipalities=(CAMPINAS, BOM_JESUS_PI, BOM_JESUS_RS),
+    municipalities=(CAMPINAS, BOM_JESUS_PI, BOM_JESUS_RS, PARNAIBA),
     scope=Scope.model_validate({"ibge_tables": [], "sgs_series": [], "focus_indicators": []}),
 )
 POPULATION = {
@@ -127,6 +128,8 @@ def test_numbers_are_written_in_brazilian_style(value: str, text: str) -> None:
         ("2022", "anual", "2022"),
         ("2018", "mensal", "201812"),
         ("2018", "trimestral", "201804"),
+        ("202309", "trimestral", "202303"),
+        ("202303", "trimestral", "202303"),
     ],
 )
 def test_a_period_is_rewritten_as_sidra_writes_it(raw: str, frequency: str, period: str) -> None:
@@ -175,7 +178,11 @@ class FakeLlm:
 
 
 class FakeSearcher:
-    async def search(self, query: str, **_: object) -> list[SearchHit]:
+    def __init__(self) -> None:
+        self.limits: list[int] = []
+
+    async def search(self, query: str, *, limit: int = 10, **_: object) -> list[SearchHit]:
+        self.limits.append(limit)
         return [SearchHit("sidra", "4709", "População residente", True, False, 1.0)]
 
 
@@ -217,8 +224,9 @@ class FakeFocus:
         return []
 
 
-def _graph(llm: FakeLlm, sidra: FakeSidra | None = None):  # type: ignore[no-untyped-def]
-    deps = Deps(llm, FakeSearcher(), CATALOG, sidra or FakeSidra(), FakeSgs(), FakeFocus())  # type: ignore[arg-type]
+def _graph(llm: FakeLlm, sidra: FakeSidra | None = None, searcher: FakeSearcher | None = None):  # type: ignore[no-untyped-def]
+    searcher = searcher or FakeSearcher()
+    deps = Deps(llm, searcher, CATALOG, sidra or FakeSidra(), FakeSgs(), FakeFocus())  # type: ignore[arg-type]
     return build_graph(deps, memory_checkpointer())
 
 
@@ -246,8 +254,8 @@ def _plan(
     )
 
 
-def _check(plan: QueryPlan):  # type: ignore[no-untyped-def]
-    return check(CATALOG, plan, date(2026, 12, 3))
+def _check(plan: QueryPlan, question: str = ""):  # type: ignore[no-untyped-def]
+    return check(CATALOG, plan, date(2026, 12, 3), question)
 
 
 def test_a_valid_plan_has_no_errors() -> None:
@@ -270,6 +278,38 @@ def test_a_valid_plan_has_no_errors() -> None:
 )
 def test_an_invalid_plan_gets_an_error_for_the_planner(plan: QueryPlan, error: str) -> None:
     assert any(error in message for message in _check(plan).errors)
+
+
+def test_a_state_name_is_not_taken_for_a_close_municipality() -> None:
+    assert CATALOG.places("Paraíba", "n6") == [PARNAIBA]
+    assert CATALOG.places("Paraíba", "n6", fuzzy=False) == []
+    errors = _check(_plan(["Paraíba"], level="n6")).errors
+    assert errors == ["'Paraíba' is a state: use level n3."]
+
+
+@pytest.mark.parametrize(
+    ("plan", "question", "error"),
+    [
+        (
+            _plan(["Bahia"], level="n3", periods=["2022"]),
+            "População da Bahia em 2021",
+            "The periods are in 2022, but the question asks about 2021.",
+        ),
+        (
+            _plan(["Bahia"], level="n3", periods=["2022"]),
+            "População da Bahia no 2º trimestre de 2022",
+            "The question asks about a quarter, but table 4709 is annual",
+        ),
+    ],
+)
+def test_the_periods_must_be_the_ones_the_question_names(
+    plan: QueryPlan, question: str, error: str
+) -> None:
+    assert any(error in message for message in _check(plan, question).errors)
+
+
+def test_a_question_with_no_year_puts_no_limit_on_the_periods() -> None:
+    assert _check(_plan(["Bahia"], level="n3"), "População da Bahia no último censo").errors == []
 
 
 def test_brasil_written_as_a_place_becomes_the_national_level() -> None:
@@ -357,6 +397,17 @@ async def test_a_bad_plan_is_retried_with_its_errors() -> None:
     assert state["behavior"] == "answer"
     assert state["plan_attempts"] == 2
     assert "'Paraíba' is a state: use level n3" in llm.prompts[2]
+
+
+async def test_a_retry_searches_for_more_candidates() -> None:
+    llm = FakeLlm("ibge", _plan(["Paraíba"], level="n6"), _plan(["Bahia"], level="n3"))
+    searcher = FakeSearcher()
+
+    await _graph(llm, searcher=searcher).ainvoke(
+        {"question": "População da Bahia", "usage": []}, THREAD
+    )
+
+    assert searcher.limits == [5, 10]
 
 
 async def test_a_plan_still_invalid_after_two_retries_is_refused() -> None:

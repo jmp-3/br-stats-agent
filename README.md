@@ -18,7 +18,7 @@ faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in the ba
 uv sync --all-groups
 cp .env.example .env
 docker compose up -d        # Postgres with pgvector, host port 5433
-uv run bsa db init          # applies the schema
+uv run bsa db init          # applies the schema and creates the checkpoint tables
 ```
 
 ## Run
@@ -66,7 +66,7 @@ uv run bsa eval split --seed 0
 
 # The baseline over the development set, 3 times, then the agent, into benchmark/runs/
 uv run bsa eval run --set dev --runs 3
-uv run bsa eval run --set dev --system agent
+uv run bsa eval run --set dev --system agent --name agent-dev   # --name keeps runs apart
 
 # Judge the faithfulness of the first run, then sample 30 replies to label by hand
 # and measure how often the judge agrees
@@ -76,6 +76,33 @@ uv run bsa eval agreement benchmark/runs/<run>/labels.csv
 ```
 
 `bsa --help` lists the commands, `bsa values --help` the flags.
+
+## API
+
+```bash
+uv run bsa serve            # http://127.0.0.1:8000, docs at /docs
+```
+
+`POST /ask` streams server-sent events: one `step` event as each node of the agent
+finishes, then an `answer` event, or a `clarify` event with the options when a place
+name is ambiguous. Conversations are checkpointed in Postgres, so a `clarify` can be
+answered with `POST /resume` and the same `thread_id`, even after a restart.
+
+```bash
+curl -N localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "Qual a população de Bom Jesus no Censo 2022?", "thread_id": "t1"}'
+# event: step      data: {"node": "route", "destination": "ibge"}
+# ...
+# event: clarify   data: {"thread_id": "t1", "question": "Há mais de um município ...", "options": [...]}
+
+curl -N localhost:8000/resume -H 'content-type: application/json' \
+  -d '{"thread_id": "t1", "choice": "Bom Jesus (RS)"}'
+# ...
+# event: answer    data: {"thread_id": "t1", "behavior": "answer", "text": "...", "source": "..."}
+```
+
+The answer's text arrives whole, not token by token: the verifier checks its numbers
+before it is sent, so a client never shows a number that is later taken back.
 
 ## As a library
 
@@ -151,6 +178,7 @@ src/br_stats_agent/
   scope.py           typed loader for scope.yaml
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
+  api.py             the HTTP API, streaming server-sent events
   agent/
     README.md        the graph, its nodes and its results
     llm.py           model access through init_chat_model and Bedrock

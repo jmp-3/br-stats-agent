@@ -552,6 +552,9 @@ def eval_run(
         Literal["baseline", "agent"], typer.Option("--system", help="baseline or agent")
     ] = "baseline",
     model: Annotated[str | None, typer.Option(help="Bedrock model id")] = None,
+    name: Annotated[
+        str | None, typer.Option(help="Run folder name; date, system and set if omitted")
+    ] = None,
 ) -> None:
     """Run the baseline or the agent over a question set and write its results and report."""
     path = QUESTIONS_DIR / f"{question_set}.jsonl"
@@ -565,7 +568,9 @@ def eval_run(
         model_id = settings.agent_model
     else:
         model_id = model or settings.baseline_model
-    folder = RUNS_DIR / f"{date.today().isoformat()}-{system_name}-{question_set}"
+    folder = RUNS_DIR / (name or f"{date.today().isoformat()}-{system_name}-{question_set}")
+    if (folder / "results.jsonl").exists():
+        raise typer.BadParameter(f"{folder} already holds a run; pass another --name")
 
     async def run() -> None:
         async with AsyncExitStack() as stack:
@@ -641,6 +646,19 @@ def ask(
         console.print(f"[bold]{state['behavior']}[/bold]: {state['text']}", markup=True)
 
     _run(run())
+
+
+@app.command("serve")
+def serve(
+    host: Annotated[str, typer.Option(help="Address to bind")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to listen on")] = 8000,
+) -> None:
+    """Serve the HTTP API: POST /ask and /resume stream server-sent events."""
+    import uvicorn
+
+    from br_stats_agent.api import create_app
+
+    uvicorn.run(create_app(), host=host, port=port)
 
 
 def _run_folder(folder: Path) -> Path:

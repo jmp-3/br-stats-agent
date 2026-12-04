@@ -17,6 +17,9 @@ from br_stats_agent.text import normalize
 # The category that stands for the whole when a question names no breakdown.
 WHOLE = ("total", "pib a precos de mercado")
 
+_QUARTER = re.compile(r"\btri(mestre|m)?s?\b|\d\s*t\b")
+_YEAR = re.compile(r"\b(19|20)\d{2}\b")
+
 _LEVEL_NAMES = {"n1": "Brasil", "n3": "state", "n6": "municipality"}
 _PERIOD_SHAPES = {
     "anual": r"\d{4}",
@@ -35,12 +38,12 @@ class Check:
     latest: str | None = None
 
 
-def check(catalog: Catalog, plan: QueryPlan, today: date) -> Check:
+def check(catalog: Catalog, plan: QueryPlan, today: date, question: str = "") -> Check:
     if plan.source == "sgs":
         return Check(plan, _check_sgs(catalog, plan, today))
     if plan.source == "focus":
         return Check(plan, _check_focus(catalog, plan, today))
-    return _check_sidra(catalog, _repair(catalog, plan))
+    return _check_sidra(catalog, _repair(catalog, plan), question)
 
 
 def sidra_period(raw: str, frequency: str) -> str:
@@ -55,6 +58,9 @@ def sidra_period(raw: str, frequency: str) -> str:
     if frequency == "anual":
         return year.group(0)
     if re.fullmatch(r"\d{6}", text):
+        # A quarter written as its last month: "202309" is the 3rd quarter of 2023.
+        if frequency == "trimestral" and text[4:] in ("06", "09", "12"):
+            return f"{text[:4]}{int(text[4:]) // 3:02d}"
         return text
     number = re.search(r"\d{1,2}", rest)
     if number is None:
@@ -90,7 +96,7 @@ def _repair(catalog: Catalog, plan: QueryPlan) -> QueryPlan:
     return plan.model_copy(update=update)
 
 
-def _check_sidra(catalog: Catalog, plan: QueryPlan) -> Check:
+def _check_sidra(catalog: Catalog, plan: QueryPlan, question: str) -> Check:
     # A scope table the search did not return is still valid: the model may know it.
     table = catalog.tables.get(plan.table or 0)
     if table is None:
@@ -120,7 +126,7 @@ def _check_sidra(catalog: Catalog, plan: QueryPlan) -> Check:
     else:
         errors += _check_places(catalog, plan, level)
     period_errors, latest = _check_periods(catalog, plan)
-    errors += period_errors
+    errors += period_errors or _check_question_periods(catalog, plan, question)
     return Check(plan, errors, latest if not errors else None)
 
 
@@ -158,11 +164,16 @@ def _check_places(catalog: Catalog, plan: QueryPlan, level: str) -> list[str]:
     if not plan.places:
         return [f"Level {level} needs the places the question names."]
     errors = []
+    other = "n3" if level == "n6" else "n6"
     for name in plan.places:
-        if catalog.places(name, level):
+        # A name spelled exactly at the other level is not a typo: "Paraíba" is a state,
+        # not the municipality Parnaíba.
+        exact = catalog.places(name, level, fuzzy=False)
+        if not exact and catalog.places(name, other, fuzzy=False):
+            errors.append(f"{name!r} is a {_LEVEL_NAMES[other]}: use level {other}.")
+        elif exact or catalog.places(name, level):
             continue
-        other = "n3" if level == "n6" else "n6"
-        if catalog.places(name, other):
+        elif catalog.places(name, other):
             errors.append(f"{name!r} is a {_LEVEL_NAMES[other]}: use level {other}.")
         else:
             errors.append(f"{name!r} is not a {_LEVEL_NAMES[level]} name.")
@@ -199,6 +210,27 @@ def _check_periods(catalog: Catalog, plan: QueryPlan) -> tuple[list[str], str | 
         errors.append(f"Table {table.id} starts in {start}; choose another table or period.")
     latest = end if end and any(len(p) == len(end) and p > end for p in asked) else None
     return errors, latest
+
+
+def _check_question_periods(catalog: Catalog, plan: QueryPlan, question: str) -> list[str]:
+    """The periods must be the ones the question names: its years, and a quarter only from
+    a table with quarters."""
+    table = catalog.tables[plan.table or 0]
+    errors = []
+    if _QUARTER.search(normalize(question)) and catalog.frequency(table.id) == "anual":
+        errors.append(
+            f"The question asks about a quarter, but table {table.id} is annual; choose a "
+            "candidate table with quarters."
+        )
+    asked = {match.group(0) for match in _YEAR.finditer(question)}
+    years = sorted({p[:4] for p in plan.periods[: 1 if plan.operation == "accumulate" else None]})
+    wrong = [year for year in years if asked and year not in asked]
+    if wrong:
+        errors.append(
+            f"The periods are in {', '.join(wrong)}, but the question asks about "
+            f"{', '.join(sorted(asked))}."
+        )
+    return errors
 
 
 def _check_sgs(catalog: Catalog, plan: QueryPlan, today: date) -> list[str]:

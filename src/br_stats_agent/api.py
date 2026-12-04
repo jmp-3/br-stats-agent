@@ -1,0 +1,91 @@
+"""The HTTP API: a question in, the agent's steps and its answer out as server-sent events."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any, Protocol
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+
+from br_stats_agent.agent.system import AgentSystem, Event
+from br_stats_agent.config import get_settings
+
+log = logging.getLogger(__name__)
+
+
+class Agent(Protocol):
+    def stream(
+        self, thread_id: str, *, question: str | None = None, choice: str | None = None
+    ) -> AsyncIterator[Event]: ...
+
+
+class Ask(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    thread_id: str | None = Field(
+        default=None, description="Omit to start a conversation; the reply gives one"
+    )
+
+
+class Resume(BaseModel):
+    thread_id: str
+    choice: str = Field(min_length=1, max_length=200, description="One of the options")
+
+
+def _durable_agent() -> AbstractAsyncContextManager[Any]:
+    return AgentSystem(get_settings(), durable=True)
+
+
+def create_app(agent: Callable[[], AbstractAsyncContextManager[Any]] = _durable_agent) -> FastAPI:
+    """`agent` opens the agent for the app's lifetime; tests pass a fake."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with agent() as opened:
+            app.state.agent = opened
+            yield
+
+    app = FastAPI(title="Brazilian Statistics Assistant", lifespan=lifespan)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/ask", response_class=EventSourceResponse)
+    async def ask(body: Ask, request: Request) -> AsyncIterator[ServerSentEvent]:
+        """Stream the steps, then an `answer` or a `clarify` event. Answer a `clarify`
+        event with /resume and the same thread_id."""
+        thread_id = body.thread_id or uuid4().hex
+        stream = request.app.state.agent.stream(thread_id, question=body.question)
+        async for event in _guarded(stream, thread_id):
+            yield event
+
+    @app.post("/resume", response_class=EventSourceResponse)
+    async def resume(body: Resume, request: Request) -> AsyncIterator[ServerSentEvent]:
+        """Go on after a clarification with the option the user chose."""
+        stream = request.app.state.agent.stream(body.thread_id, choice=body.choice)
+        async for event in _guarded(stream, body.thread_id):
+            yield event
+
+    return app
+
+
+async def _guarded(stream: AsyncIterator[Event], thread_id: str) -> AsyncIterator[ServerSentEvent]:
+    """The events, and an `error` event in place of a failure halfway through the stream,
+    when the status code has already been sent."""
+    try:
+        async for event in stream:
+            yield _event(event.kind, event.data)
+    except Exception:
+        log.exception("thread %s failed", thread_id)
+        yield _event("error", {"thread_id": thread_id, "text": "Algo deu errado. Tente de novo."})
+
+
+def _event(kind: str, data: dict[str, Any]) -> ServerSentEvent:
+    # JSON written by hand to keep accents readable: "desocupação", not "desocupa\u00e7\u00e3o".
+    return ServerSentEvent(event=kind, raw_data=json.dumps(data, ensure_ascii=False))
