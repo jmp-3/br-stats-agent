@@ -34,6 +34,7 @@ from br_stats_agent.ibge.agregados import TableMetadata
 from br_stats_agent.ibge.sidra import SidraQuery
 from br_stats_agent.search.hybrid import Searcher, SearchHit
 from br_stats_agent.text import normalize
+from br_stats_agent.tracing import traced
 
 Behavior = Literal["answer", "clarify", "refuse"]
 Verification = Literal["model", "model retry", "template"]
@@ -301,15 +302,19 @@ def build_graph(
         return "behavior" in state
 
     graph = StateGraph(AgentState)
-    graph.add_node("route", route)
-    graph.add_node("refuse", refuse)
-    graph.add_node("search", search)
-    graph.add_node("plan", plan)
-    graph.add_node("validate", validate)
-    graph.add_node("resolve", resolve)
-    graph.add_node("fetch", fetch)
-    graph.add_node("answer", answer)
-    graph.add_node("verify", check_numbers)
+    nodes = {
+        "route": route,
+        "refuse": refuse,
+        "search": search,
+        "plan": plan,
+        "validate": validate,
+        "resolve": resolve,
+        "fetch": fetch,
+        "answer": answer,
+        "verify": check_numbers,
+    }
+    for name, node in nodes.items():
+        graph.add_node(name, traced(name, node))
     graph.add_edge(START, "route")
     graph.add_conditional_edges(
         "route",
