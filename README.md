@@ -24,7 +24,8 @@ uv run bsa db init          # applies the schema
 ## Run
 
 ```bash
-# Ask the agent; --steps shows the route, the plan and the computed facts
+# Ask the agent; --steps shows the route, the plan, its errors and the computed facts.
+# A municipality name found in several states makes it ask which one.
 uv run bsa ask "Qual era a taxa de desocupação em Pernambuco no 2º trimestre de 2025?" --steps
 
 # Population of Campinas in the 2022 Census
@@ -155,7 +156,9 @@ src/br_stats_agent/
     llm.py           model access through init_chat_model and Bedrock
     plan.py          the route and the query plan the model fills
     catalog.py       table metadata and places, read from Postgres
+    validate.py      checks a plan against the table metadata
     compute.py       every number, in pandas
+    verify.py        checks every number in an answer against the data
     format.py        numbers in Brazilian style
     graph.py         the LangGraph graph and its prompts
     system.py        the agent as a harness system
