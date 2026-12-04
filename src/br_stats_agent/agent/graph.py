@@ -39,6 +39,8 @@ Behavior = Literal["answer", "clarify", "refuse"]
 Verification = Literal["model", "model retry", "template"]
 
 SEARCH_LIMIT = 5
+# A retry sees more candidates: the table the question needs is often 6th to 10th.
+RETRY_SEARCH_LIMIT = 10
 
 # The planner's first try and two retries; the answer's first try and one retry.
 PLAN_ATTEMPTS = 3
@@ -127,8 +129,12 @@ STATE_TYPES = [
 ]
 
 
+def serializer() -> JsonPlusSerializer:
+    return JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES)
+
+
 def memory_checkpointer() -> InMemorySaver:
-    return InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES))
+    return InMemorySaver(serde=serializer())
 
 
 class _Stop(Exception):
@@ -168,7 +174,12 @@ def build_graph(
         return {"hits": hits}
 
     async def plan(state: AgentState) -> AgentState:
-        candidates = deps.catalog.describe(state["hits"])
+        hits = state["hits"]
+        if state.get("errors") and len(hits) <= SEARCH_LIMIT:
+            hits = await deps.searcher.search(
+                state["question"], limit=RETRY_SEARCH_LIMIT, scope_only=True
+            )
+        candidates = deps.catalog.describe(hits)
         if not candidates:
             return {
                 "behavior": "refuse",
@@ -186,13 +197,18 @@ def build_graph(
             )
         result, usage = await deps.llm.structured(QueryPlan, PLANNER_PROMPT, prompt)
         attempts = state.get("plan_attempts", 0) + 1
-        update: AgentState = {"plan": result, "plan_attempts": attempts, "usage": [usage]}
+        update: AgentState = {
+            "hits": hits,
+            "plan": result,
+            "plan_attempts": attempts,
+            "usage": [usage],
+        }
         if not result.answerable:
             update.update({"behavior": "refuse", "text": OUT_OF_SCOPE})
         return update
 
     async def validate(state: AgentState) -> AgentState:
-        result = check(deps.catalog, state["plan"], date.today())
+        result = check(deps.catalog, state["plan"], date.today(), state["question"])
         if result.errors and state["plan_attempts"] >= PLAN_ATTEMPTS:
             return {
                 "plan": result.plan,

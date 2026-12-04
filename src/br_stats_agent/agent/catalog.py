@@ -63,9 +63,9 @@ class Catalog:
                 )
         return blocks
 
-    def places(self, name: str, level: str) -> list[Place]:
-        """Every place the name can mean at the level, or the closest name when none is
-        spelled that way. A municipality may carry its state: "Campinas (SP)", "Campinas, SP"."""
+    def places(self, name: str, level: str, *, fuzzy: bool = True) -> list[Place]:
+        """Every place the name can mean at the level, or with `fuzzy` the closest name when
+        none is spelled that way. A municipality may carry its state: "Campinas (SP)"."""
         if level == "n1":
             return [BRAZIL]
         match = _STATE_SUFFIX.match(name.strip())
@@ -79,6 +79,8 @@ class Catalog:
         by_name = self._by_name.get(level, {})
         wanted = normalize(name)
         if wanted not in by_name:
+            if not fuzzy:
+                return []
             close = get_close_matches(wanted, by_name, n=1, cutoff=FUZZY_CUTOFF)
             if not close:
                 return []
