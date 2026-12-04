@@ -11,7 +11,6 @@ variable "admin_cidr" {
 variable "github_repository" {
   description = "The repository whose workflow deploys, as GitHub writes it in the OIDC token: owner@id/name@id"
   type        = string
-  default     = "jmp-3@173391503/br-stats-agent@1474783799"
 }
 
 variable "create_github_oidc_provider" {

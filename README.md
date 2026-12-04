@@ -143,11 +143,15 @@ from there. The task's role can call Bedrock and send traces to X-Ray.
 ```bash
 cd infra
 echo "admin_cidr = \"$(curl -s https://checkip.amazonaws.com)/32\"" > terraform.tfvars
+curl -s https://api.github.com/repos/OWNER/br-stats-agent | jq -r \
+  '"github_repository = \"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)\""' >> terraform.tfvars
 terraform init
 terraform apply
 ```
 
-`admin_cidr` is the one address, besides the app, allowed to reach the database. Copy
+`admin_cidr` is the one address, besides the app, allowed to reach the database.
+`github_repository` is the repository whose deploy workflow may assume the deploy role,
+written with ids as GitHub puts it in the workflow's token. Copy
 the local database into RDS from the Postgres container:
 
 ```bash
