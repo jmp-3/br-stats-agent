@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 from uuid import uuid4
 
 from langgraph.types import Command
 
 from br_stats_agent.agent.catalog import load_catalog
-from br_stats_agent.agent.graph import AgentState, Deps, build_graph, evidence, memory_checkpointer
+from br_stats_agent.agent.graph import (
+    AgentState,
+    Deps,
+    build_graph,
+    evidence,
+    memory_checkpointer,
+    serializer,
+)
 from br_stats_agent.agent.llm import ChatLlm, Llm
 from br_stats_agent.bcb.olinda import OlindaClient
 from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings
-from br_stats_agent.db import open_pool
+from br_stats_agent.db import open_checkpointer, open_pool
 from br_stats_agent.evals.harness import Answer
 from br_stats_agent.evals.scoring import Reply
 from br_stats_agent.http import JsonHttpClient
@@ -26,14 +35,27 @@ from br_stats_agent.search.embeddings import TitanEmbedder
 from br_stats_agent.search.hybrid import Searcher
 
 
-class AgentSystem:
-    """Use as `async with AgentSystem(settings) as agent: await agent.answer(question)`."""
+@dataclass(frozen=True)
+class Event:
+    """One server-sent event: a finished step, then the answer or a clarification
+    question. `data` is what the client receives as JSON."""
 
-    def __init__(self, settings: Settings, llm: Llm | None = None) -> None:
+    kind: Literal["step", "answer", "clarify", "error"]
+    data: dict[str, Any]
+
+
+class AgentSystem:
+    """Use as `async with AgentSystem(settings) as agent: await agent.answer(question)`.
+    With `durable`, conversations are checkpointed in Postgres and survive a restart."""
+
+    def __init__(
+        self, settings: Settings, llm: Llm | None = None, *, durable: bool = False
+    ) -> None:
         self.model = settings.agent_model
         self.name = f"agent {self.model}"
         self._settings = settings
         self._llm = llm or ChatLlm(settings.agent_model, settings.llm_region)
+        self._durable = durable
         self._stack = AsyncExitStack()
         self._graph: Any = None
 
@@ -63,7 +85,13 @@ class AgentSystem:
             sgs=SgsClient(bcb),
             focus=OlindaClient(olinda),
         )
-        self._graph = build_graph(deps, memory_checkpointer())
+        if self._durable:
+            checkpointer: Any = await self._stack.enter_async_context(
+                open_checkpointer(settings.database_url, serializer())
+            )
+        else:
+            checkpointer = memory_checkpointer()
+        self._graph = build_graph(deps, checkpointer)
         return self
 
     async def __aexit__(
@@ -85,10 +113,55 @@ class AgentSystem:
         config = {"configurable": {"thread_id": thread_id}}
         return _settled(await self._graph.ainvoke(Command(resume=choice), config))
 
+    def stream(
+        self, thread_id: str, *, question: str | None = None, choice: str | None = None
+    ) -> AsyncIterator[Event]:
+        """Start a conversation with `question`, or go on after a clarification with
+        `choice`, and yield an event as each step finishes."""
+        payload: Any = Command(resume=choice) if question is None else {"question": question}
+        if question is not None:
+            payload["usage"] = []
+        return stream_events(self._graph, payload, thread_id)
+
     async def answer(self, question: str) -> Answer:
         state = await self.run(question)
         reply = Reply(behavior=state["behavior"], text=state["text"])
         return Answer(reply, tuple(state.get("usage", [])), tuple(evidence(state)))
+
+
+async def stream_events(graph: Any, payload: Any, thread_id: str) -> AsyncIterator[Event]:
+    """The graph's steps as events, then the verified answer. The answer's text is not
+    streamed token by token: the verifier may still reject it."""
+    config = {"configurable": {"thread_id": thread_id}}
+    async for update in graph.astream(payload, config, stream_mode="updates"):
+        for node, values in update.items():
+            if node == "__interrupt__":
+                question = values[0].value
+                yield Event("clarify", {"thread_id": thread_id, **question})
+                return
+            yield Event("step", {"node": node, **_step_detail(node, values or {})})
+    state = (await graph.aget_state(config)).values
+    yield Event(
+        "answer",
+        {
+            "thread_id": thread_id,
+            "behavior": state.get("behavior"),
+            "text": state.get("text", ""),
+            "source": state.get("source"),
+        },
+    )
+
+
+def _step_detail(node: str, values: dict[str, Any]) -> dict[str, Any]:
+    """What a client may show of a step: never the model's draft, which is unverified."""
+    if node == "route":
+        return {"destination": values.get("destination")}
+    if node == "plan" and values.get("plan") is not None:
+        plan = values["plan"]
+        return {"source": plan.source, "table": plan.table or plan.series or plan.indicator}
+    if node == "validate" or (node == "fetch" and values.get("errors")):
+        return {"errors": values.get("errors", [])}
+    return {}
 
 
 def _settled(state: dict[str, Any]) -> AgentState:
