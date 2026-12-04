@@ -84,6 +84,14 @@ def test_a_failure_midway_ends_the_stream_with_an_error_event() -> None:
     assert "Bedrock" not in response.text
 
 
+def test_the_page_is_served_at_the_root() -> None:
+    with _client(FakeAgent()) as client:
+        response = client.get("/")
+
+    assert response.headers["content-type"].startswith("text/html")
+    assert "fetch(path" in response.text
+
+
 def test_an_empty_question_is_rejected() -> None:
     with _client(FakeAgent()) as client:
         assert client.post("/ask", json={"question": ""}).status_code == 422

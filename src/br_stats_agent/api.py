@@ -6,10 +6,12 @@ import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from importlib.resources import files
 from typing import Any, Protocol
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
@@ -17,6 +19,8 @@ from br_stats_agent.agent.system import AgentSystem, Event
 from br_stats_agent.config import get_settings
 
 log = logging.getLogger(__name__)
+
+PAGE = files("br_stats_agent").joinpath("web/index.html").read_text(encoding="utf-8")
 
 
 class Agent(Protocol):
@@ -51,6 +55,10 @@ def create_app(agent: Callable[[], AbstractAsyncContextManager[Any]] = _durable_
             yield
 
     app = FastAPI(title="Brazilian Statistics Assistant", lifespan=lifespan)
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def page() -> str:
+        return PAGE
 
     @app.get("/health")
     async def health() -> dict[str, str]:

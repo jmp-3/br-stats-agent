@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estatísticas do Brasil</title>
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --panel: #f2f0ea;
+    --card: #ffffff;
+    --ink: #1d1c1a;
+    --muted: #6d6a63;
+    --line: #e4e1d8;
+    --accent: #0b6e4f;
+    --accent-soft: #e3f1ec;
+    --warn: #8a5a00;
+    --warn-soft: #fbf1dc;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151614;
+      --panel: #1c1e1b;
+      --card: #222420;
+      --ink: #eceae4;
+      --muted: #9d9a92;
+      --line: #32352f;
+      --accent: #5fc9a2;
+      --accent-soft: #1f3a30;
+      --warn: #e7b85c;
+      --warn-soft: #3a2f1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .layout { display: grid; grid-template-columns: 340px 1fr; min-height: 100%; }
+
+  /* Sidebar: what the assistant knows */
+  aside {
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+    padding: 28px 22px 40px;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: linear-gradient(135deg, #0b6e4f 0%, #0b6e4f 50%, #f2c230 50%, #f2c230 100%);
+  }
+  .brand strong { font-size: 1.05rem; letter-spacing: -0.01em; }
+  aside > p { color: var(--muted); font-size: 0.88rem; margin: 0 0 22px; }
+  .eyebrow {
+    font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); margin: 24px 0 10px;
+  }
+  aside details {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    margin-bottom: 8px;
+  }
+  aside summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 0.93rem;
+  }
+  aside summary::-webkit-details-marker { display: none; }
+  aside summary::after { content: "+"; margin-left: auto; color: var(--muted); font-weight: 400; }
+  aside details[open] summary::after { content: "–"; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .topic { padding: 0 14px 12px; font-size: 0.86rem; }
+  .topic p { margin: 0 0 8px; color: var(--muted); }
+  .levels { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .levels span {
+    font-size: 0.72rem; padding: 2px 8px; border-radius: 999px;
+    background: var(--panel); color: var(--muted);
+  }
+  .try {
+    display: block; width: 100%; text-align: left;
+    font: inherit; font-size: 0.85rem;
+    background: none; border: 0; padding: 5px 0 5px 14px; margin: 0;
+    color: var(--accent); cursor: pointer; position: relative;
+  }
+  .try::before { content: "→"; position: absolute; left: 0; }
+  .try:hover { text-decoration: underline; }
+  .kinds { margin: 0; padding-left: 18px; font-size: 0.86rem; }
+  .kinds li { margin-bottom: 6px; }
+  .kinds li::marker { color: var(--muted); }
+  .kinds span { color: var(--muted); }
+  .note {
+    border-left: 2px solid var(--line);
+    padding: 2px 0 2px 14px;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .note p { margin: 0 0 8px; }
+  .note p:last-child { margin: 0; }
+
+  /* Chat */
+  main { padding: 64px 48px; max-width: 760px; width: 100%; }
+  h1 { font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 8px; }
+  .lead { color: var(--muted); margin: 0 0 28px; }
+  form {
+    display: flex; gap: 8px; padding: 6px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.04);
+  }
+  form:focus-within { border-color: var(--accent); }
+  input {
+    flex: 1; font: inherit; padding: 10px 12px;
+    border: 0; background: transparent; color: inherit; outline: none;
+  }
+  #send {
+    font: inherit; font-weight: 600; padding: 10px 18px;
+    border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer;
+  }
+  @media (prefers-color-scheme: dark) { #send { color: #10241c; } }
+  #send:disabled { opacity: 0.5; cursor: default; }
+  /* The agent's steps: a quiet vertical timeline, folded away once the answer arrives */
+  .process { margin-top: 28px; font-size: 0.85rem; color: var(--muted); }
+  .process summary { cursor: pointer; list-style: none; display: inline-flex; gap: 6px; }
+  .process summary::-webkit-details-marker { display: none; }
+  .process summary::before { content: "▸"; transition: transform 0.15s; }
+  .process[open] summary::before { transform: rotate(90deg); }
+  .process.running summary { cursor: default; }
+  .process.running summary::before { content: none; }
+  #steps { list-style: none; margin: 12px 0 0; padding: 0 0 0 4px; }
+  #steps li {
+    position: relative;
+    padding: 0 0 12px 22px;
+    animation: in 0.25s ease-out;
+  }
+  #steps li::before {
+    content: ""; position: absolute; left: 0; top: 7px;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--muted); opacity: 0.55;
+  }
+  #steps li::after {
+    content: ""; position: absolute; left: 4px; top: 16px; bottom: -7px;
+    width: 1px; background: var(--line);
+  }
+  #steps li:last-child { padding-bottom: 0; }
+  #steps li:last-child::after { content: none; }
+  #steps li.retry::before { background: none; border: 1.5px solid var(--muted); width: 6px; height: 6px; }
+  #steps li.pending::before { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+  #reply { margin-top: 18px; }
+  .answer {
+    white-space: pre-wrap; padding: 18px 20px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    animation: in 0.3s ease-out;
+  }
+  .answer a { color: var(--accent); word-break: break-all; }
+  .options { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .options button {
+    font: inherit; font-size: 0.9rem; padding: 6px 14px; cursor: pointer;
+    background: var(--card); color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 999px;
+  }
+  .options button:hover { background: var(--accent-soft); }
+  .error { color: #b3261e; }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { position: static; height: auto; border-right: 0; border-top: 1px solid var(--line); order: 2; }
+    main { padding: 36px 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand"><div class="mark"></div><strong>Explore os dados</strong></div>
+    <p>Aqui estão os temas que você pode consultar, todos com dados oficiais do IBGE e do
+    Banco Central. Se quiser uma ideia para começar, escolha um dos exemplos.</p>
+
+    <div class="eyebrow">Temas</div>
+
+    <details open>
+      <summary><span class="dot" style="background:#0b6e4f"></span>População</summary>
+      <div class="topic">
+        <p>Censo Demográfico 2022 e as estimativas anuais de população.</p>
+        <div class="levels"><span>Brasil</span><span>estados</span><span>municípios</span></div>
+        <button class="try">Qual a população de Salvador no Censo 2022?</button>
+        <button class="try">Qual o município mais populoso da Bahia no Censo 2022?</button>
+      </div>
+    </details>
+
+    <details>
+      <summary><span class="dot" style="background:#2a6fdb"></span>Trabalho e renda</summary>
+      <div class="topic">
+        <p>PNAD Contínua: desocupação, ocupação, rendimento, por trimestre ou mês.</p>
+        <div class="levels"><span>Brasil</span><span>regiões</span><span>estados</span></div>
+        <button class="try">Qual a taxa de desocupação no estado de São Paulo no 2º trimestre de 2025?</button>
+      </div>
+    </details>
+
+    <details>
+      <summary><span class="dot" style="background:#7b4bd6"></span>PIB</summary>
+      <div class="topic">
+        <p>PIB trimestral do Brasil e PIB anual dos municípios.</p>
+        <div class="levels"><span>Brasil</span><span>estados</span><span>municípios</span></div>
+        <button class="try">Qual o PIB de Campinas em 2021?</button>
+      </div>
+    </details>
+
+    <details>
+      <summary><span class="dot" style="background:#d4492b"></span>Inflação</summary>
+      <div class="topic">
+        <p>IPCA, IPCA-15 e INPC: no mês e acumulado em 12 meses.</p>
+        <div class="levels"><span>Brasil</span><span>regiões metropolitanas</span></div>
+        <button class="try">Qual foi o IPCA acumulado em 12 meses em dezembro de 2024?</button>
+      </div>
+    </details>
+
+    <details>
+      <summary><span class="dot" style="background:#b58900"></span>Agropecuária</summary>
+      <div class="topic">
+        <p>Lavouras, rebanhos, abate de animais e leite.</p>
+        <div class="levels"><span>Brasil</span><span>estados</span><span>municípios</span></div>
+        <button class="try">Quanto o Mato Grosso produziu de soja em 2023?</button>
+      </div>
+    </details>
+
+    <details>
+      <summary><span class="dot" style="background:#0e8a8a"></span>Banco Central</summary>
+      <div class="topic">
+        <p>Dólar, Selic e as expectativas do Relatório Focus para IPCA, Selic, câmbio e PIB.</p>
+        <div class="levels"><span>Brasil</span><span>diário</span></div>
+        <button class="try">Qual era a meta da Selic em março de 2025?</button>
+        <button class="try">Qual era a expectativa do Focus para o IPCA de 2025 em 14 de março de 2025?</button>
+      </div>
+    </details>
+
+    <div class="eyebrow">Como perguntar</div>
+    <ul class="kinds">
+      <li>Um valor <span>de um lugar em um período</span></li>
+      <li>Uma comparação <span>entre dois lugares</span></li>
+      <li>Uma variação <span>entre dois períodos</span></li>
+      <li>O maior ou o menor <span>de um estado ou do país</span></li>
+    </ul>
+
+    <div class="eyebrow">Outras fontes</div>
+    <div class="note">
+      <p>Alguns indicadores muito conhecidos vêm de outras instituições e por isso não estão
+      aqui. O IDH dos municípios, por exemplo, é calculado pelo PNUD e publicado no Atlas do
+      Desenvolvimento Humano.</p>
+      <p>Para saúde, educação e eleições, as referências são o DataSUS, o Inep e o TSE.</p>
+    </div>
+  </aside>
+
+  <main>
+    <h1>Estatísticas do Brasil</h1>
+    <p class="lead">Pergunte em português. Cada número vem da fonte oficial, com o link para conferir.</p>
+
+    <form id="ask">
+      <input id="question" maxlength="500" autocomplete="off" required
+             placeholder="Qual a população de Salvador no Censo 2022?">
+      <button id="send">Perguntar</button>
+    </form>
+
+    <details class="process" id="process" hidden>
+      <summary id="process-title"></summary>
+      <ol id="steps"></ol>
+    </details>
+    <div id="reply"></div>
+  </main>
+</div>
+
+<script>
+const STEPS = {
+  route: "Fonte identificada",
+  refuse: "Pergunta fora dos temas disponíveis",
+  search: "Tabelas localizadas",
+  plan: "Consulta preparada",
+  validate: "Consulta verificada",
+  resolve: "Local confirmado",
+  fetch: "Dados obtidos na fonte",
+  answer: "Resposta redigida",
+  verify: "Números conferidos com os dados",
+};
+
+const form = document.getElementById("ask");
+const input = document.getElementById("question");
+const send = document.getElementById("send");
+const steps = document.getElementById("steps");
+const process = document.getElementById("process");
+const processTitle = document.getElementById("process-title");
+let pending = null;
+let asked = false;
+const reply = document.getElementById("reply");
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  run("/ask", { question: input.value.trim() });
+});
+
+for (const example of document.querySelectorAll(".try")) {
+  example.addEventListener("click", () => {
+    input.value = example.textContent;
+    form.requestSubmit();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+}
+
+async function run(path, body) {
+  send.disabled = true;
+  steps.replaceChildren();
+  reply.replaceChildren();
+  asked = false;
+  process.hidden = false;
+  process.open = true;
+  process.classList.add("running");
+  processTitle.textContent = "Buscando a resposta…";
+  pending = document.createElement("li");
+  pending.className = "pending";
+  pending.textContent = "Em andamento";
+  steps.append(pending);
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(response.status);
+    for await (const [kind, data] of events(response)) show(kind, data);
+  } catch {
+    showError("Não foi possível falar com o servidor.");
+  } finally {
+    send.disabled = false;
+    pending.remove();
+    const count = steps.children.length;
+    process.classList.remove("running");
+    process.open = false;
+    process.hidden = count === 0;
+    const label = asked ? "Etapas até aqui" : "Como chegamos a esta resposta";
+    processTitle.textContent = `${label} · ${count} ${count === 1 ? "etapa" : "etapas"}`;
+  }
+}
+
+async function* events(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value.replaceAll("\r\n", "\n");
+    let end;
+    while ((end = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let kind = "message";
+      const data = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) kind = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (data.length) yield [kind, JSON.parse(data.join("\n"))];
+    }
+  }
+}
+
+function show(kind, data) {
+  if (kind === "step") {
+    const item = document.createElement("li");
+    const retry = data.errors && data.errors.length;
+    item.textContent = retry ? "Consulta ajustada para uma nova tentativa" : STEPS[data.node] || data.node;
+    if (retry) item.className = "retry";
+    steps.insertBefore(item, pending);
+  } else if (kind === "answer") {
+    reply.replaceChildren(answer(data.text));
+  } else if (kind === "clarify") {
+    asked = true;
+    const options = document.createElement("div");
+    options.className = "options";
+    for (const option of data.options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = option;
+      button.addEventListener("click", () =>
+        run("/resume", { thread_id: data.thread_id, choice: option }));
+      options.append(button);
+    }
+    reply.replaceChildren(answer(data.question), options);
+  } else if (kind === "error") {
+    showError(data.text);
+  }
+}
+
+function answer(text) {
+  // Built node by node, never as HTML: the text comes from a model.
+  const box = document.createElement("div");
+  box.className = "answer";
+  for (const part of text.split(/(https?:\/\/[^\s)]+|\*\*[^*]+\*\*)/)) {
+    if (part.startsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2);
+      box.append(strong);
+    } else if (/^https?:\/\//.test(part)) {
+      const link = document.createElement("a");
+      link.href = part;
+      link.textContent = part;
+      link.target = "_blank";
+      link.rel = "noopener";
+      box.append(link);
+    } else {
+      box.append(part);
+    }
+  }
+  return box;
+}
+
+function showError(text) {
+  const error = document.createElement("p");
+  error.className = "error";
+  error.textContent = text;
+  reply.replaceChildren(error);
+}
+</script>
+</body>
+</html>
