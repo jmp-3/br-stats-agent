@@ -132,6 +132,44 @@ The traces are in the CloudWatch console under Application Signals, Transaction
 search. X-Ray accepts them once Transaction Search is turned on in the account, and the
 credentials need `xray:PutSpans`.
 
+## Deploy to AWS
+
+`infra/` is the Terraform for one ECS Fargate task behind a load balancer, and RDS
+Postgres 17 with pgvector. Both sit in the default VPC's public subnets, with no NAT
+gateway. RDS keeps the database password in Secrets Manager, and the task reads it
+from there. The task's role can call Bedrock and send traces to X-Ray.
+
+```bash
+cd infra
+echo "admin_cidr = \"$(curl -s https://checkip.amazonaws.com)/32\"" > terraform.tfvars
+terraform init
+terraform apply
+```
+
+`admin_cidr` is the one address, besides the app, allowed to reach the database. Copy
+the local database into RDS from the Postgres container:
+
+```bash
+SECRET=$(terraform output -raw db_secret_arn)
+HOST=$(terraform output -raw db_address)
+PASSWORD=$(aws secretsmanager get-secret-value --secret-id "$SECRET" \
+  --query SecretString --output text | jq -r .password)
+docker compose exec -T db pg_dump -U bsa -d bsa -Fc -f /tmp/bsa.dump
+docker compose exec -T -e PGPASSWORD="$PASSWORD" db \
+  pg_restore -h "$HOST" -U bsa -d bsa --no-owner --no-acl /tmp/bsa.dump
+```
+
+The Deploy workflow, run by hand from the Actions tab, builds the image, pushes it to
+ECR and restarts the service. It signs in to AWS through GitHub's OIDC token, with the
+role in the repository variable `AWS_DEPLOY_ROLE_ARN`:
+
+```bash
+terraform output deploy_role_arn
+```
+
+`terraform output url` is the address of the page. `terraform destroy` removes
+everything, the database included, with no final snapshot.
+
 ## As a library
 
 ```python
@@ -261,8 +299,10 @@ benchmark/
     paraphrases.json cached LLM paraphrases
 scripts/             fixture recording
 tests/               suite and fixtures
+infra/               Terraform: ECS Fargate, RDS, load balancer, deploy role
+.github/workflows/   checks on every push, and the deploy
 Dockerfile           the app image
 ```
 
 Everything is implemented except the MCP server, listed in
-`src/br_stats_agent/README.md`, and `infra/`, the Terraform deployment to AWS.
+`src/br_stats_agent/README.md`.
