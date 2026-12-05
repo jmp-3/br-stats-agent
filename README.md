@@ -145,13 +145,18 @@ cd infra
 echo "admin_cidr = \"$(curl -s https://checkip.amazonaws.com)/32\"" > terraform.tfvars
 curl -s https://api.github.com/repos/OWNER/br-stats-agent | jq -r \
   '"github_repository = \"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)\""' >> terraform.tfvars
+echo 'alert_email = "you@example.com"' >> terraform.tfvars
 terraform init
 terraform apply
 ```
 
 `admin_cidr` is the one address, besides the app, allowed to reach the database.
 `github_repository` is the repository whose deploy workflow may assume the deploy role,
-written with ids as GitHub puts it in the workflow's token. Copy
+written with ids as GitHub puts it in the workflow's token, and only from `main`.
+`alert_email` gets an AWS Budgets alert when the month's spend, actual or forecast,
+passes `monthly_budget_usd` (20 by default). A WAF on CloudFront answers 429 to an IP
+that sends more than `questions_per_5_minutes` (20) requests to `/ask` and `/resume`
+in five minutes. Copy
 the local database into RDS from the Postgres container:
 
 ```bash

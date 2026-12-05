@@ -18,3 +18,20 @@ variable "create_github_oidc_provider" {
   type        = bool
   default     = true
 }
+
+variable "questions_per_5_minutes" {
+  description = "Requests to /ask and /resume one IP may make in five minutes before CloudFront answers 429"
+  type        = number
+  default     = 20
+}
+
+variable "alert_email" {
+  description = "Where the budget alert is sent"
+  type        = string
+}
+
+variable "monthly_budget_usd" {
+  description = "Monthly AWS spend that triggers the alert, actual or forecast"
+  type        = number
+  default     = 20
+}

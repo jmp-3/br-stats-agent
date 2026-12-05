@@ -17,6 +17,16 @@ provider "aws" {
   }
 }
 
+# CloudFront's WAF lives in us-east-1, whatever the region.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = { Project = "br-stats-agent" }
+  }
+}
+
 data "aws_caller_identity" "current" {}
 
 data "aws_vpc" "default" {
