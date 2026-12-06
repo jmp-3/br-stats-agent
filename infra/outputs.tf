@@ -17,3 +17,11 @@ output "db_secret_arn" {
 output "deploy_role_arn" {
   value = aws_iam_role.deploy.arn
 }
+
+output "eval_role_arn" {
+  value = aws_iam_role.eval.arn
+}
+
+output "eval_bucket" {
+  value = aws_s3_bucket.eval.bucket
+}

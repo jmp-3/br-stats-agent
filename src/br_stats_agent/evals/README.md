@@ -22,6 +22,7 @@ evals module is structured in the following way:
     ├── harness.py
     ├── report.py
     ├── compare.py
+    ├── gate.py
     ├── baseline.py
     ├── judge.py
     ├── wording.py
@@ -45,6 +46,8 @@ Files:
 - `report.py`: summarizes one or more runs as Markdown.
 - `compare.py`: puts runs side by side and chooses the production model with a
   written rule.
+- `gate.py`: compares a run of the CI set with `benchmark/ci-baseline.json` for the
+  pull request gate.
 - `baseline.py`: answers each question with one LLM call and no data.
 - `judge.py`: judges whether each claim in a reply is supported by its data, and
   measures how often the judge agrees with human labels.
@@ -90,6 +93,9 @@ Classes and functions:
   numeric accuracy, never a run with part of the agent off, and none when a run that
   qualifies has no known cost. `compare.markdown(entries)` is the table and the choice;
   `bsa eval compare` prints it.
+- `gate.check(results, baseline, model)` returns a `Verdict`: whether numeric accuracy
+  and correct refusals held within 2 points of the `gate.Baseline`, and the Markdown
+  the workflow comments. `bsa eval gate` runs it; `--update` stores a new baseline.
 - `baseline.BedrockBaseline.for_region(region, model)`: the baseline, through the
   Bedrock Converse API.
 - `judge.judge_results(model, results, questions)` returns one `Judgment` per reply:

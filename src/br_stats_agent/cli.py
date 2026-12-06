@@ -31,6 +31,7 @@ from br_stats_agent.evals.baseline import BedrockBaseline
 from br_stats_agent.evals.compare import RunInfo, load_entry, write_info
 from br_stats_agent.evals.compare import markdown as comparison_markdown
 from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
+from br_stats_agent.evals.gate import Baseline, baseline_of, check
 from br_stats_agent.evals.harness import Result, System, load_results, run_once, write_results
 from br_stats_agent.evals.judge import (
     BedrockVerdict,
@@ -705,6 +706,32 @@ def eval_compare(
     if output is not None:
         output.write_text(report, encoding="utf-8")
         console.print(f"wrote {output}")
+
+
+CI_BASELINE = QUESTIONS_DIR.parent / "ci-baseline.json"
+
+
+@eval_app.command("gate")
+def eval_gate(
+    folder: Annotated[Path, typer.Argument(help="A run of the CI set")],
+    update: Annotated[
+        bool, typer.Option("--update", help="Store this run as the new baseline instead")
+    ] = False,
+) -> None:
+    """Compare a run of the CI set with benchmark/ci-baseline.json, write gate.md next to
+    the run, and exit 1 when a gated metric fell more than 2 points."""
+    entry = load_entry(_run_folder(folder))
+    if entry.info is None or entry.info.question_set != "ci":
+        raise typer.BadParameter(f"{folder} is not a run of the ci set")
+    if update:
+        baseline_of(entry.results, entry.info.model).save(CI_BASELINE)
+        console.print(f"wrote {CI_BASELINE}")
+        return
+    verdict = check(entry.results, Baseline.load(CI_BASELINE), entry.info.model)
+    (folder / "gate.md").write_text(verdict.markdown, encoding="utf-8")
+    console.print(verdict.markdown, markup=False, soft_wrap=True)
+    if not verdict.passed:
+        raise typer.Exit(1)
 
 
 @eval_app.command("judge")

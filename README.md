@@ -278,6 +278,34 @@ uv run python scripts/record_fixtures.py
 Published values get revised, so a re-record can change a fixture and fail a
 test.
 
+### Evaluation gate
+
+On a pull request that changes the agent, the search or the scope, the Evaluation gate
+workflow runs the 40 questions of the CI set through the agent and comments the
+results and their cost on the pull request. It fails when numeric accuracy or correct
+refusals fall more than 2 points below `benchmark/ci-baseline.json`. Pull requests
+from forks are skipped, as they get no AWS role.
+
+The runner's database starts empty, so the workflow restores a dump of the catalogue
+and the search index from a private bucket. After `terraform apply`, upload the dump
+and set the repository variables `AWS_EVAL_ROLE_ARN` and `EVAL_BUCKET`:
+
+```bash
+docker compose exec -T db pg_dump -U bsa -d bsa -Fc --data-only \
+  -t sidra_survey -t sidra_table -t sidra_table_metadata -t state -t municipality \
+  -t search_document -t http_cache > ci.dump
+aws s3 cp ci.dump "s3://$(terraform -chdir=infra output -raw eval_bucket)/ci.dump"
+terraform -chdir=infra output eval_role_arn
+```
+
+Upload it again after `bsa ingest` changes the catalogue. A change that is meant to
+move the numbers, such as a new model, updates the baseline in the same pull request:
+
+```bash
+uv run bsa eval run --set ci --system agent --concurrency 1 --name ci
+uv run bsa eval gate benchmark/runs/ci --update
+```
+
 ## Layout
 
 ```
@@ -327,6 +355,7 @@ src/br_stats_agent/
     harness.py       runs a question set through a system
     report.py        the Markdown report of a run
     compare.py       runs side by side, and the rule that picks the model
+    gate.py          a run of the CI set against the stored baseline
     baseline.py      one LLM call per question, with no data
     judge.py         an LLM judge of faithfulness, and its agreement with people
   bcb/
@@ -348,10 +377,11 @@ benchmark/
     test.jsonl       200 for the final measurement
     ci.jsonl         40 from the development set, for the CI gate
     paraphrases.json cached LLM paraphrases
+  ci-baseline.json   what the CI gate compares with
 scripts/             fixture recording
 tests/               suite and fixtures
-infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, deploy role
-.github/workflows/   checks on every push, and the deploy
+infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, deploy and eval roles
+.github/workflows/   checks on every push, the evaluation gate, and the deploy
 Dockerfile           the app image
 ```
 

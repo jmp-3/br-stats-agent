@@ -1,0 +1,92 @@
+name: Evaluation gate
+
+# Runs the 40 questions of the CI set through the agent on a pull request that changes
+# the agent or the search, and fails when numeric accuracy or correct refusals fall
+# more than 2 points below benchmark/ci-baseline.json.
+on:
+  pull_request:
+    paths:
+      - src/br_stats_agent/agent/**
+      - src/br_stats_agent/search/**
+      - src/br_stats_agent/scope.yaml
+      - src/br_stats_agent/config.py
+      - benchmark/ci-baseline.json
+      - .github/workflows/eval-gate.yml
+
+concurrency:
+  group: eval-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+jobs:
+  gate:
+    # A pull request from a fork gets no AWS role, so it would only fail.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: bsa
+          POSTGRES_PASSWORD: bsa
+          POSTGRES_DB: bsa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bsa -d bsa"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
+    env:
+      BSA_DATABASE_URL: postgresql://bsa:bsa@localhost:5432/bsa
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install the project
+        run: uv sync --locked
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVAL_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Load the catalogue and search index
+        run: |
+          aws s3 cp "s3://${{ vars.EVAL_BUCKET }}/ci.dump" ci.dump
+          uv run bsa db init
+          docker run --rm --network host -v "$PWD:/data" -e PGPASSWORD=bsa \
+            pgvector/pgvector:pg17 \
+            pg_restore -h localhost -U bsa -d bsa --data-only --no-owner /data/ci.dump
+
+      - name: Run the CI set
+        run: uv run bsa eval run --set ci --system agent --concurrency 1 --name pr
+
+      - name: Compare with the baseline
+        id: gate
+        continue-on-error: true
+        run: uv run bsa eval gate benchmark/runs/pr
+
+      - name: Comment on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment ${{ github.event.pull_request.number }} \
+            --body-file benchmark/runs/pr/gate.md --edit-last --create-if-none
+
+      - name: Fail when a gated metric fell
+        if: steps.gate.outcome == 'failure'
+        run: exit 1
