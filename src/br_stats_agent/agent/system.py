@@ -13,6 +13,7 @@ from langgraph.types import Command
 
 from br_stats_agent.agent.catalog import load_catalog
 from br_stats_agent.agent.graph import (
+    Ablation,
     AgentState,
     Deps,
     build_graph,
@@ -47,16 +48,23 @@ class Event:
 
 class AgentSystem:
     """Use as `async with AgentSystem(settings) as agent: await agent.answer(question)`.
-    With `durable`, conversations are checkpointed in Postgres and survive a restart."""
+    With `durable`, conversations are checkpointed in Postgres and survive a restart.
+    `without` turns parts of the graph off, for an evaluation run."""
 
     def __init__(
-        self, settings: Settings, llm: Llm | None = None, *, durable: bool = False
+        self,
+        settings: Settings,
+        llm: Llm | None = None,
+        *,
+        durable: bool = False,
+        without: frozenset[Ablation] = frozenset(),
     ) -> None:
         self.model = settings.agent_model
         self.name = f"agent {self.model}"
         self._settings = settings
         self._llm = llm or ChatLlm(settings.agent_model, settings.llm_region)
         self._durable = durable
+        self._without = without
         self._stack = AsyncExitStack()
         self._graph: Any = None
 
@@ -87,6 +95,7 @@ class AgentSystem:
             sidra=SidraClient(ibge),
             sgs=SgsClient(bcb),
             focus=OlindaClient(olinda),
+            without=self._without,
         )
         if self._durable:
             checkpointer: Any = await self._stack.enter_async_context(

@@ -79,7 +79,8 @@ Nodes:
 - `search`: hybrid search over the tables, series and indicators in scope.
 - `plan`: the model fills a `QueryPlan`: the table and variable or the series, the
   level, the places, the periods and the operation. When no candidate measures what the
-  question asks, it says so and the agent refuses.
+  question asks, it says so and the agent refuses. A reply that does not fit the plan's
+  schema is asked again, and counts as one of the three attempts.
 - `validate`: the variable, category and level must exist in the table, the places at
   that level, and the periods in its range and in the years the question names. A number
   index answers only a question about the index, a change or an accumulation; a quarter
@@ -103,13 +104,16 @@ The facts and the values behind them are returned as the answer's `evidence`, wh
 faithfulness judge checks the text against.
 
 Classes and functions:
-- `system.AgentSystem(settings, durable=False)`: use as `async with`. `answer(question)`
+- `system.AgentSystem(settings, durable=False, without=frozenset())`: use as `async with`. `answer(question)`
   returns a harness `Answer`; `run(question, thread_id)` returns the whole graph state,
   and when the agent asks which place was meant, the question in `text` and the choices
   in `options`; `resume(thread_id, choice)` goes on with the user's choice.
   `stream(thread_id, question=...)` or `stream(thread_id, choice=...)` yields an `Event`
   as each node finishes, then the answer or the clarification. With `durable`, the
   checkpoints are in Postgres, as the API uses them; evaluation runs keep them in memory.
+  `without` turns off part of the graph, to measure what it adds: `verifier` keeps the
+  model's answer unchecked, `place-resolver` takes a place only by its exact name and
+  the first of several, and `hybrid-search` searches by vectors only.
 - `graph.build_graph(deps, checkpointer)` compiles the graph from a `Deps` of the model,
   the searcher, the catalog and the three API clients.
 - `validate.check(catalog, plan, today, question)` returns the repaired plan, its errors and the

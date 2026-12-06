@@ -68,6 +68,11 @@ uv run bsa eval split --seed 0
 uv run bsa eval run --set dev --runs 3
 uv run bsa eval run --set dev --system agent --name agent-dev   # --name keeps runs apart
 
+# The agent with another model, or with part of it turned off, then the runs side by side
+uv run bsa eval run --set test --system agent --model us.anthropic.claude-sonnet-4-6 --name sonnet
+uv run bsa eval run --set test --system agent --without verifier --name no-verifier
+uv run bsa eval compare benchmark/runs/<run> benchmark/runs/<run> ...
+
 # Judge the faithfulness of the first run, then sample 30 replies to label by hand
 # and measure how often the judge agrees
 uv run bsa eval judge benchmark/runs/<run>
@@ -286,6 +291,7 @@ src/br_stats_agent/
     scoring.py       scores a reply in code
     harness.py       runs a question set through a system
     report.py        the Markdown report of a run
+    compare.py       runs side by side, and the rule that picks the model
     baseline.py      one LLM call per question, with no data
     judge.py         an LLM judge of faithfulness, and its agreement with people
   bcb/

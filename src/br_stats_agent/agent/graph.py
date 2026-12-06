@@ -22,7 +22,7 @@ from langgraph.types import interrupt
 from br_stats_agent.agent.catalog import Catalog
 from br_stats_agent.agent.compute import ComputeError, Fact, Point, compute
 from br_stats_agent.agent.format import number
-from br_stats_agent.agent.llm import Llm
+from br_stats_agent.agent.llm import InvalidOutput, Llm
 from br_stats_agent.agent.plan import QueryPlan, Route
 from br_stats_agent.agent.subjects import tables_for
 from br_stats_agent.agent.validate import WHOLE, check, level_of, sidra_period
@@ -33,12 +33,14 @@ from br_stats_agent.evals.wording import BRAZIL, Place, period_name
 from br_stats_agent.http import ApiError
 from br_stats_agent.ibge.agregados import TableMetadata
 from br_stats_agent.ibge.sidra import SidraQuery
-from br_stats_agent.search.hybrid import Searcher, SearchHit
+from br_stats_agent.search.hybrid import Mode, Searcher, SearchHit
 from br_stats_agent.text import normalize
 from br_stats_agent.tracing import traced
 
 Behavior = Literal["answer", "clarify", "refuse"]
-Verification = Literal["model", "model retry", "template"]
+Verification = Literal["model", "model retry", "template", "unchecked"]
+# Parts of the graph an evaluation run can turn off, to measure what each one adds.
+Ablation = Literal["verifier", "place-resolver", "hybrid-search"]
 
 SEARCH_LIMIT = 5
 # A retry sees more candidates: the table the question needs is often 6th to 10th.
@@ -121,6 +123,11 @@ class Deps:
     sidra: SidraSource
     sgs: SgsSource
     focus: FocusSource
+    without: frozenset[Ablation] = frozenset()
+
+    @property
+    def search_mode(self) -> Mode:
+        return "vector" if "hybrid-search" in self.without else "hybrid"
 
 
 # The types the graph state holds, which a checkpoint may read back.
@@ -197,13 +204,30 @@ def build_graph(
                 f"\n\nYour previous plan: {state['plan'].model_dump_json(exclude_none=True)}"
                 "\nIt has these errors; correct them:\n- " + "\n- ".join(state["errors"])
             )
-        result, usage = await deps.llm.structured(QueryPlan, PLANNER_PROMPT, prompt)
-        attempts = state.get("plan_attempts", 0) + 1
+        attempts = state.get("plan_attempts", 0)
+        usages: list[Usage] = []
+        while True:
+            attempts += 1
+            try:
+                result, usage = await deps.llm.structured(QueryPlan, PLANNER_PROMPT, prompt)
+            except InvalidOutput as invalid:
+                usages.append(invalid.usage)
+                if attempts >= PLAN_ATTEMPTS:
+                    return {
+                        "plan_attempts": attempts,
+                        "usage": usages,
+                        "behavior": "refuse",
+                        "text": "Não consegui montar a consulta para essa pergunta.",
+                    }
+                prompt += f"\n\nYour previous reply was not a valid plan: {invalid}\nTry again."
+                continue
+            usages.append(usage)
+            break
         update: AgentState = {
             "hits": hits,
             "plan": result,
             "plan_attempts": attempts,
-            "usage": [usage],
+            "usage": usages,
         }
         if not result.answerable:
             update.update({"behavior": "refuse", "text": OUT_OF_SCOPE})
@@ -230,6 +254,12 @@ def build_graph(
         places = []
         chosen = dict(state.get("chosen", {}))
         for name in plan.places:
+            if "place-resolver" in deps.without:
+                exact = deps.catalog.places(name, level, fuzzy=False)
+                if not exact:
+                    return {"behavior": "refuse", "text": f"Não encontrei {name}."}
+                places.append(exact[0])
+                continue
             name = deps.catalog.state_named_in(name, state["question"])
             found = deps.catalog.places(name, level)
             key = f"{level} {normalize(name)}"
@@ -284,6 +314,12 @@ def build_graph(
         return {"draft": text, "answer_attempts": attempts, "usage": [usage]}
 
     async def check_numbers(state: AgentState) -> AgentState:
+        if "verifier" in deps.without:
+            return {
+                "behavior": "answer",
+                "text": f"{state['draft']}\n\nFonte: {state['source']}",
+                "verification": "unchecked",
+            }
         context = f"{state['question']} {state['source']}"
         verdict = verify(state["draft"], state["facts"], state["points"], context)
         attempts = state["answer_attempts"]
@@ -348,8 +384,12 @@ def build_graph(
 async def _search(deps: Deps, question: str, limit: int) -> list[SearchHit]:
     tables = tables_for(question, deps.catalog)
     if not tables:
-        return await deps.searcher.search(question, limit=limit, scope_only=True)
-    hits = await deps.searcher.search(question, limit=WIDE_SEARCH_LIMIT, scope_only=True)
+        return await deps.searcher.search(
+            question, mode=deps.search_mode, limit=limit, scope_only=True
+        )
+    hits = await deps.searcher.search(
+        question, mode=deps.search_mode, limit=WIDE_SEARCH_LIMIT, scope_only=True
+    )
     found = [hit for hit in hits if hit.kind == "sidra" and int(hit.source_id) in tables]
     seen = {int(hit.source_id) for hit in found}
     found += [
