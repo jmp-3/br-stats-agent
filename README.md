@@ -11,8 +11,9 @@ does no arithmetic.
 
 Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
 access to Titan Text Embeddings v2 in us-east-1, which embeds the search index, and in
-us-east-2 to Claude Haiku 4.5, which paraphrases the benchmark questions and judges the
-faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in the baseline.
+us-east-2 to Claude Haiku 4.5, which runs the agent, paraphrases the benchmark questions
+and judges the faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in
+the baseline.
 
 ```bash
 uv sync --all-groups

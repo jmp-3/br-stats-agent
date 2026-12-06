@@ -173,6 +173,35 @@ are a neighbouring table with the same variable, which is not a mistake. The fix
 | Latency p95 | 4.50 s | 5.57 s |
 | Cost per 100 questions | $0.275 | $0.319 |
 
+### Model comparison
+
+The test set, 199 questions, one question at a time. Each model ran 3 times, except
+Claude Sonnet 4.6, the large model, once; each figure is the mean of the runs:
+
+| Model | Numeric accuracy | Correct refusals | Accuracy, all questions | Latency p95 | Cost per 100 questions |
+|---|---|---|---|---|---|
+| Amazon Nova 2 Lite | 71.2% | 84.6% | 76.7% | 6.06 s | $0.305 |
+| **Claude Haiku 4.5** | **80.7%** | 89.7% | 82.9% | 4.91 s | $0.778 |
+| OpenAI gpt-oss-120b | 73.8% | 96.6% | 80.7% | 7.49 s | $0.097 |
+| Claude Sonnet 4.6 | 82.1% | 84.6% | 83.9% | 4.46 s | $2.266 |
+
+The rule, written before the runs: the cheapest model within 2 points of the best
+numeric accuracy. Claude Haiku 4.5 is 1.4 points behind Sonnet 4.6 at a third of its
+cost, so it is the agent's model. gpt-oss-120b is the cheapest, but it marks a plan
+unanswerable when unsure and refuses questions it could answer.
+
+The same agent with one part turned off, Nova 2 Lite, one run each:
+
+| Turned off | Numeric accuracy | Accuracy, all questions |
+|---|---|---|
+| Nothing | 71.2% | 76.7% |
+| The numeric verifier | 63.6% | 71.4% |
+| Hybrid search, vectors only | 65.7% | 72.4% |
+| The place resolver | 71.4% | 66.8% |
+
+Without the place resolver the agent stops asking which municipality a name means, so
+the numeric questions barely change and the ambiguous ones fail.
+
 ## Example Usage
 
 ```bash
