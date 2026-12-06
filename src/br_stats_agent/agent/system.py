@@ -33,7 +33,7 @@ from br_stats_agent.http import JsonHttpClient
 from br_stats_agent.ibge.sidra import SidraClient
 from br_stats_agent.scope import load_scope
 from br_stats_agent.search.embeddings import TitanEmbedder
-from br_stats_agent.search.hybrid import Searcher
+from br_stats_agent.search.hybrid import Searcher, SearchHit
 from br_stats_agent.tracing import finish, request_span, setup_tracing
 
 
@@ -103,6 +103,7 @@ class AgentSystem:
             )
         else:
             checkpointer = memory_checkpointer()
+        self._deps = deps
         self._graph = build_graph(deps, checkpointer)
         return self
 
@@ -123,6 +124,18 @@ class AgentSystem:
             state = await self._graph.ainvoke({"question": question, "usage": []}, config)
             finish(span, state)
         return _settled(state)
+
+    async def search(self, query: str, limit: int) -> list[SearchHit]:
+        """Every SIDRA table, SGS series and Focus indicator, in scope or not."""
+        return await self._deps.searcher.search(query, limit=limit)
+
+    def describe_table(self, table_id: int) -> str | None:
+        """A scope table's variables, categories, levels and periods, as the planner reads
+        them; None for a table outside the scope."""
+        if table_id not in self._deps.catalog.tables:
+            return None
+        hit = SearchHit("sidra", str(table_id), "", True, False, 0.0)
+        return self._deps.catalog.describe([hit])[0]
 
     async def resume(self, thread_id: str, choice: str) -> AgentState:
         """Go on after a clarification question with the user's choice."""

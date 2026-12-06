@@ -114,6 +114,8 @@ Classes and functions:
   `without` turns off part of the graph, to measure what it adds: `verifier` keeps the
   model's answer unchecked, `place-resolver` takes a place only by its exact name and
   the first of several, and `hybrid-search` searches by vectors only.
+  `search(query, limit)` and `describe_table(table_id)` give the MCP server the same
+  search and table descriptions the planner sees.
 - `graph.build_graph(deps, checkpointer)` compiles the graph from a `Deps` of the model,
   the searcher, the catalog and the three API clients.
 - `validate.check(catalog, plan, today, question)` returns the repaired plan, its errors and the

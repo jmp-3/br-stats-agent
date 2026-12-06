@@ -113,6 +113,39 @@ curl -N localhost:8000/resume -H 'content-type: application/json' \
 The answer's text arrives whole, not token by token: the verifier checks its numbers
 before it is sent, so a client never shows a number that is later taken back.
 
+## MCP
+
+`bsa mcp` serves four tools over stdio, for another agent to use:
+
+| Tool | What it does |
+|---|---|
+| `ask(question)` | runs the agent: an answer with its evidence, a clarification with its options, or a refusal |
+| `choose(thread_id, choice)` | answers a clarification from `ask` |
+| `search_tables(query, limit)` | finds SIDRA tables, SGS series and Focus indicators, and says which are in scope |
+| `describe_table(table_id)` | the variables, categories, levels and periods of a scope table |
+
+For Claude Code:
+
+```bash
+claude mcp add br-stats -- uv run --project /path/to/br-stats-agent bsa mcp
+```
+
+For Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "br-stats": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/br-stats-agent", "bsa", "mcp"]
+    }
+  }
+}
+```
+
+The server needs the database running and the same AWS credentials as `bsa ask`.
+`npx @modelcontextprotocol/inspector uv run bsa mcp` opens the tools in MCP Inspector.
+
 ## Docker
 
 ```bash
@@ -261,6 +294,7 @@ src/br_stats_agent/
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
   api.py             the HTTP API, streaming server-sent events
+  mcp_server.py      the search, the scope tables and the agent as MCP tools
   web/index.html     the web page
   tracing.py         OpenTelemetry spans sent to AWS X-Ray
   agent/

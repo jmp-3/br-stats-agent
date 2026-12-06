@@ -678,6 +678,14 @@ def serve(
     uvicorn.run(create_app(), host=host, port=port)
 
 
+@app.command("mcp")
+def mcp() -> None:
+    """Serve the search, the scope tables and the agent as MCP tools, over stdio."""
+    from br_stats_agent.mcp_server import create_server
+
+    create_server(lambda: AgentSystem(get_settings())).run()
+
+
 def _run_folder(folder: Path) -> Path:
     if not (folder / "results.jsonl").exists():
         raise typer.BadParameter(f"no results.jsonl in {folder}")

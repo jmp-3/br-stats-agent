@@ -25,6 +25,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.2.1",
     "opentelemetry-sdk>=1.45.3",
     "opentelemetry-exporter-otlp-proto-http>=1.45.3",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]
