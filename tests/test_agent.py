@@ -14,7 +14,14 @@ from pydantic import BaseModel
 from br_stats_agent.agent.catalog import Catalog
 from br_stats_agent.agent.compute import ComputeError, Fact, Point, compute
 from br_stats_agent.agent.format import number
-from br_stats_agent.agent.graph import Deps, build_graph, evidence, memory_checkpointer
+from br_stats_agent.agent.graph import (
+    Ablation,
+    Deps,
+    build_graph,
+    evidence,
+    memory_checkpointer,
+)
+from br_stats_agent.agent.llm import InvalidOutput
 from br_stats_agent.agent.plan import QueryPlan, Route
 from br_stats_agent.agent.validate import check, sidra_period
 from br_stats_agent.agent.verify import template, verify
@@ -67,6 +74,7 @@ POPULATION = {
     "26": Decimal("9058931"),
     "3509502": Decimal("1139047"),
     "4302303": Decimal("12400"),
+    "2201903": Decimal("25000"),
 }
 
 
@@ -156,7 +164,7 @@ class FakeLlm:
     """Returns the plans in order, the last one again once they run out, and answers
     with the facts it is given unless `texts` says otherwise."""
 
-    def __init__(self, route: str, *plans: QueryPlan, texts: Sequence[str] = ()) -> None:
+    def __init__(self, route: str, *plans: QueryPlan | None, texts: Sequence[str] = ()) -> None:
         self.route = route
         self.plans = list(plans)
         self.texts = list(texts)
@@ -167,6 +175,8 @@ class FakeLlm:
         if schema is Route:
             return schema.model_validate(Route(destination=self.route)), Usage("fake", 10, 5)  # type: ignore[arg-type]
         plan = self.plans.pop(0) if len(self.plans) > 1 else self.plans[0]
+        if plan is None:
+            raise InvalidOutput("the model gave no valid QueryPlan: None", Usage("fake", 10, 0))
         return schema.model_validate(plan), Usage("fake", 10, 5)
 
     async def text(self, system: str, prompt: str) -> tuple[str, Usage]:
@@ -180,9 +190,13 @@ class FakeLlm:
 class FakeSearcher:
     def __init__(self) -> None:
         self.limits: list[int] = []
+        self.modes: list[str] = []
 
-    async def search(self, query: str, *, limit: int = 10, **_: object) -> list[SearchHit]:
+    async def search(
+        self, query: str, *, limit: int = 10, mode: str = "hybrid", **_: object
+    ) -> list[SearchHit]:
         self.limits.append(limit)
+        self.modes.append(mode)
         return [SearchHit("sidra", "4709", "População residente", True, False, 1.0)]
 
 
@@ -224,9 +238,14 @@ class FakeFocus:
         return []
 
 
-def _graph(llm: FakeLlm, sidra: FakeSidra | None = None, searcher: FakeSearcher | None = None):  # type: ignore[no-untyped-def]
+def _graph(  # type: ignore[no-untyped-def]
+    llm: FakeLlm,
+    sidra: FakeSidra | None = None,
+    searcher: FakeSearcher | None = None,
+    without: frozenset[Ablation] = frozenset(),
+):
     searcher = searcher or FakeSearcher()
-    deps = Deps(llm, searcher, CATALOG, sidra or FakeSidra(), FakeSgs(), FakeFocus())  # type: ignore[arg-type]
+    deps = Deps(llm, searcher, CATALOG, sidra or FakeSidra(), FakeSgs(), FakeFocus(), without)  # type: ignore[arg-type]
     return build_graph(deps, memory_checkpointer())
 
 
@@ -460,3 +479,67 @@ async def test_an_out_of_scope_question_is_refused_without_a_search() -> None:
 
     assert state["behavior"] == "refuse"
     assert len(llm.prompts) == 1
+
+
+async def test_without_the_verifier_a_wrong_number_reaches_the_reply() -> None:
+    llm = FakeLlm("ibge", _plan(["Bahia"], level="n3"), texts=["A Bahia tinha 15 milhões."])
+
+    state = await _graph(llm, without=frozenset({"verifier"})).ainvoke(
+        {"question": "População da Bahia", "usage": []}, THREAD
+    )
+
+    assert state["verification"] == "unchecked"
+    assert state["text"].startswith("A Bahia tinha 15 milhões.")
+
+
+async def test_without_the_place_resolver_an_ambiguous_name_takes_the_first_place() -> None:
+    graph = _graph(
+        FakeLlm("ibge", _plan(["Bom Jesus"], level="n6")), without=frozenset({"place-resolver"})
+    )
+
+    state = await graph.ainvoke({"question": "População de Bom Jesus", "usage": []}, THREAD)
+
+    assert "__interrupt__" not in state
+    assert state["places"] == CATALOG.places("Bom Jesus", "n6")[:1]
+
+
+async def test_without_the_place_resolver_a_misspelled_place_is_not_found() -> None:
+    graph = _graph(
+        FakeLlm("ibge", _plan(["Campinass"], level="n6")), without=frozenset({"place-resolver"})
+    )
+
+    state = await graph.ainvoke({"question": "População de Campinass", "usage": []}, THREAD)
+
+    assert state["behavior"] == "refuse"
+    assert "Campinass" in state["text"]
+
+
+async def test_without_hybrid_search_the_search_uses_vectors_only() -> None:
+    searcher = FakeSearcher()
+    llm = FakeLlm("ibge", _plan(["Bahia"], level="n3"))
+
+    await _graph(llm, searcher=searcher, without=frozenset({"hybrid-search"})).ainvoke(
+        {"question": "População da Bahia", "usage": []}, THREAD
+    )
+
+    assert searcher.modes == ["vector"]
+
+
+async def test_a_reply_that_is_not_a_plan_is_asked_again() -> None:
+    llm = FakeLlm("ibge", None, _plan(["Bahia"], level="n3"))
+
+    state = await _graph(llm).ainvoke({"question": "População da Bahia", "usage": []}, THREAD)
+
+    assert state["behavior"] == "answer"
+    assert state["plan_attempts"] == 2
+    assert "Your previous reply was not a valid plan" in llm.prompts[2]
+    assert Usage("fake", 10, 0) in state["usage"]
+
+
+async def test_no_plan_after_every_attempt_is_refused() -> None:
+    llm = FakeLlm("ibge", None)
+
+    state = await _graph(llm).ainvoke({"question": "População da Bahia", "usage": []}, THREAD)
+
+    assert state["behavior"] == "refuse"
+    assert state["plan_attempts"] == 3

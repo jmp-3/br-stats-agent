@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator, Coroutine
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast, get_args
 from uuid import uuid4
 
 import psycopg
@@ -20,6 +20,7 @@ from psycopg_pool import PoolTimeout
 from rich.console import Console
 from rich.table import Table
 
+from br_stats_agent.agent.graph import Ablation
 from br_stats_agent.agent.system import AgentSystem
 from br_stats_agent.bcb.olinda import OlindaClient
 from br_stats_agent.bcb.sgs import SgsClient
@@ -27,7 +28,10 @@ from br_stats_agent.cache import PostgresResponseCache
 from br_stats_agent.config import Settings, get_settings
 from br_stats_agent.db import apply_schema, open_pool
 from br_stats_agent.evals.baseline import BedrockBaseline
+from br_stats_agent.evals.compare import RunInfo, load_entry, write_info
+from br_stats_agent.evals.compare import markdown as comparison_markdown
 from br_stats_agent.evals.dataset import ci_subset, review_sheet, split
+from br_stats_agent.evals.gate import Baseline, baseline_of, check
 from br_stats_agent.evals.harness import Result, System, load_results, run_once, write_results
 from br_stats_agent.evals.judge import (
     BedrockVerdict,
@@ -552,6 +556,10 @@ def eval_run(
         Literal["baseline", "agent"], typer.Option("--system", help="baseline or agent")
     ] = "baseline",
     model: Annotated[str | None, typer.Option(help="Bedrock model id")] = None,
+    without: Annotated[
+        list[str] | None,
+        typer.Option(help="Turn off part of the agent: verifier, place-resolver, hybrid-search"),
+    ] = None,
     name: Annotated[
         str | None, typer.Option(help="Run folder name; date, system and set if omitted")
     ] = None,
@@ -568,6 +576,12 @@ def eval_run(
         model_id = settings.agent_model
     else:
         model_id = model or settings.baseline_model
+    if without and system_name != "agent":
+        raise typer.BadParameter("--without needs --system agent")
+    unknown = set(without or []) - set(get_args(Ablation))
+    if unknown:
+        raise typer.BadParameter(f"--without takes {', '.join(get_args(Ablation))}")
+    ablations = cast(frozenset[Ablation], frozenset(without or []))
     folder = RUNS_DIR / (name or f"{date.today().isoformat()}-{system_name}-{question_set}")
     if (folder / "results.jsonl").exists():
         raise typer.BadParameter(f"{folder} already holds a run; pass another --name")
@@ -575,15 +589,19 @@ def eval_run(
     async def run() -> None:
         async with AsyncExitStack() as stack:
             if system_name == "agent":
-                system: System = await stack.enter_async_context(AgentSystem(settings))
+                system: System = await stack.enter_async_context(
+                    AgentSystem(settings, without=ablations)
+                )
             else:
                 system = BedrockBaseline.for_region(settings.llm_region, model_id)
             results = await _run_set(system, questions, runs, concurrency)
         write_results(results, folder / "results.jsonl")
+        write_info(RunInfo(system_name, model_id, question_set, sorted(ablations)), folder)
+        details = [f"model: `{model_id}`", f"run on {date.today().isoformat()}"]
+        if ablations:
+            details.append("without: " + ", ".join(sorted(ablations)))
         report = markdown(
-            results,
-            title=f"{system_name.capitalize()} on the {question_set} set",
-            details=[f"model: `{model_id}`", f"run on {date.today().isoformat()}"],
+            results, title=f"{system_name.capitalize()} on the {question_set} set", details=details
         )
         report += "\n## Wrong answers, first run\n\n" + failures(results)
         (folder / "report.md").write_text(report, encoding="utf-8")
@@ -661,10 +679,59 @@ def serve(
     uvicorn.run(create_app(), host=host, port=port)
 
 
+@app.command("mcp")
+def mcp() -> None:
+    """Serve the search, the scope tables and the agent as MCP tools, over stdio."""
+    from br_stats_agent.mcp_server import create_server
+
+    create_server(lambda: AgentSystem(get_settings())).run()
+
+
 def _run_folder(folder: Path) -> Path:
     if not (folder / "results.jsonl").exists():
         raise typer.BadParameter(f"no results.jsonl in {folder}")
     return folder
+
+
+@eval_app.command("compare")
+def eval_compare(
+    folders: Annotated[list[Path], typer.Argument(help="Run folders, one per model or variant")],
+    output: Annotated[
+        Path | None, typer.Option("--out", help="Also write the comparison to this file")
+    ] = None,
+) -> None:
+    """Compare runs side by side and choose the production model with the written rule."""
+    report = comparison_markdown([load_entry(_run_folder(folder)) for folder in folders])
+    console.print(report, markup=False, soft_wrap=True)
+    if output is not None:
+        output.write_text(report, encoding="utf-8")
+        console.print(f"wrote {output}")
+
+
+CI_BASELINE = QUESTIONS_DIR.parent / "ci-baseline.json"
+
+
+@eval_app.command("gate")
+def eval_gate(
+    folder: Annotated[Path, typer.Argument(help="A run of the CI set")],
+    update: Annotated[
+        bool, typer.Option("--update", help="Store this run as the new baseline instead")
+    ] = False,
+) -> None:
+    """Compare a run of the CI set with benchmark/ci-baseline.json, write gate.md next to
+    the run, and exit 1 when a gated metric fell more than 2 points."""
+    entry = load_entry(_run_folder(folder))
+    if entry.info is None or entry.info.question_set != "ci":
+        raise typer.BadParameter(f"{folder} is not a run of the ci set")
+    if update:
+        baseline_of(entry.results, entry.info.model).save(CI_BASELINE)
+        console.print(f"wrote {CI_BASELINE}")
+        return
+    verdict = check(entry.results, Baseline.load(CI_BASELINE), entry.info.model)
+    (folder / "gate.md").write_text(verdict.markdown, encoding="utf-8")
+    console.print(verdict.markdown, markup=False, soft_wrap=True)
+    if not verdict.passed:
+        raise typer.Exit(1)
 
 
 @eval_app.command("judge")

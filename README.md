@@ -11,8 +11,9 @@ does no arithmetic.
 
 Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
 access to Titan Text Embeddings v2 in us-east-1, which embeds the search index, and in
-us-east-2 to Claude Haiku 4.5, which paraphrases the benchmark questions and judges the
-faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in the baseline.
+us-east-2 to Claude Haiku 4.5, which runs the agent, paraphrases the benchmark questions
+and judges the faithfulness of replies, and to Amazon Nova 2 Lite, which answers them in
+the baseline.
 
 ```bash
 uv sync --all-groups
@@ -68,6 +69,11 @@ uv run bsa eval split --seed 0
 uv run bsa eval run --set dev --runs 3
 uv run bsa eval run --set dev --system agent --name agent-dev   # --name keeps runs apart
 
+# The agent with another model, or with part of it turned off, then the runs side by side
+uv run bsa eval run --set test --system agent --model us.anthropic.claude-sonnet-4-6 --name sonnet
+uv run bsa eval run --set test --system agent --without verifier --name no-verifier
+uv run bsa eval compare benchmark/runs/<run> benchmark/runs/<run> ...
+
 # Judge the faithfulness of the first run, then sample 30 replies to label by hand
 # and measure how often the judge agrees
 uv run bsa eval judge benchmark/runs/<run>
@@ -107,6 +113,39 @@ curl -N localhost:8000/resume -H 'content-type: application/json' \
 The answer's text arrives whole, not token by token: the verifier checks its numbers
 before it is sent, so a client never shows a number that is later taken back.
 
+## MCP
+
+`bsa mcp` serves four tools over stdio, for another agent to use:
+
+| Tool | What it does |
+|---|---|
+| `ask(question)` | runs the agent: an answer with its evidence, a clarification with its options, or a refusal |
+| `choose(thread_id, choice)` | answers a clarification from `ask` |
+| `search_tables(query, limit)` | finds SIDRA tables, SGS series and Focus indicators, and says which are in scope |
+| `describe_table(table_id)` | the variables, categories, levels and periods of a scope table |
+
+For Claude Code:
+
+```bash
+claude mcp add br-stats -- uv run --project /path/to/br-stats-agent bsa mcp
+```
+
+For Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "br-stats": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/br-stats-agent", "bsa", "mcp"]
+    }
+  }
+}
+```
+
+The server needs the database running and the same AWS credentials as `bsa ask`.
+`npx @modelcontextprotocol/inspector uv run bsa mcp` opens the tools in MCP Inspector.
+
 ## Docker
 
 ```bash
@@ -145,13 +184,18 @@ cd infra
 echo "admin_cidr = \"$(curl -s https://checkip.amazonaws.com)/32\"" > terraform.tfvars
 curl -s https://api.github.com/repos/OWNER/br-stats-agent | jq -r \
   '"github_repository = \"\(.owner.login)@\(.owner.id)/\(.name)@\(.id)\""' >> terraform.tfvars
+echo 'alert_email = "you@example.com"' >> terraform.tfvars
 terraform init
 terraform apply
 ```
 
 `admin_cidr` is the one address, besides the app, allowed to reach the database.
 `github_repository` is the repository whose deploy workflow may assume the deploy role,
-written with ids as GitHub puts it in the workflow's token. Copy
+written with ids as GitHub puts it in the workflow's token, and only from `main`.
+`alert_email` gets an AWS Budgets alert when the month's spend, actual or forecast,
+passes `monthly_budget_usd` (20 by default). A WAF on CloudFront answers 429 to an IP
+that sends more than `questions_per_5_minutes` (20) requests to `/ask` and `/resume`
+in five minutes. Copy
 the local database into RDS from the Postgres container:
 
 ```bash
@@ -234,6 +278,34 @@ uv run python scripts/record_fixtures.py
 Published values get revised, so a re-record can change a fixture and fail a
 test.
 
+### Evaluation gate
+
+On a pull request that changes the agent, the search or the scope, the Evaluation gate
+workflow runs the 40 questions of the CI set through the agent and comments the
+results and their cost on the pull request. It fails when numeric accuracy or correct
+refusals fall more than 2 points below `benchmark/ci-baseline.json`. Pull requests
+from forks are skipped, as they get no AWS role.
+
+The runner's database starts empty, so the workflow restores a dump of the catalogue
+and the search index from a private bucket. After `terraform apply`, upload the dump
+and set the repository variables `AWS_EVAL_ROLE_ARN` and `EVAL_BUCKET`:
+
+```bash
+docker compose exec -T db pg_dump -U bsa -d bsa -Fc --data-only \
+  -t sidra_survey -t sidra_table -t sidra_table_metadata -t state -t municipality \
+  -t search_document -t http_cache > ci.dump
+aws s3 cp ci.dump "s3://$(terraform -chdir=infra output -raw eval_bucket)/ci.dump"
+terraform -chdir=infra output eval_role_arn
+```
+
+Upload it again after `bsa ingest` changes the catalogue. A change that is meant to
+move the numbers, such as a new model, updates the baseline in the same pull request:
+
+```bash
+uv run bsa eval run --set ci --system agent --concurrency 1 --name ci
+uv run bsa eval gate benchmark/runs/ci --update
+```
+
 ## Layout
 
 ```
@@ -250,6 +322,7 @@ src/br_stats_agent/
   ingest.py          loads the catalogue and places into Postgres
   cli.py             the bsa command
   api.py             the HTTP API, streaming server-sent events
+  mcp_server.py      the search, the scope tables and the agent as MCP tools
   web/index.html     the web page
   tracing.py         OpenTelemetry spans sent to AWS X-Ray
   agent/
@@ -281,6 +354,8 @@ src/br_stats_agent/
     scoring.py       scores a reply in code
     harness.py       runs a question set through a system
     report.py        the Markdown report of a run
+    compare.py       runs side by side, and the rule that picks the model
+    gate.py          a run of the CI set against the stored baseline
     baseline.py      one LLM call per question, with no data
     judge.py         an LLM judge of faithfulness, and its agreement with people
   bcb/
@@ -302,10 +377,11 @@ benchmark/
     test.jsonl       200 for the final measurement
     ci.jsonl         40 from the development set, for the CI gate
     paraphrases.json cached LLM paraphrases
+  ci-baseline.json   what the CI gate compares with
 scripts/             fixture recording
 tests/               suite and fixtures
-infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, deploy role
-.github/workflows/   checks on every push, and the deploy
+infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, deploy and eval roles
+.github/workflows/   checks on every push, the evaluation gate, and the deploy
 Dockerfile           the app image
 ```
 

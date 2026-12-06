@@ -79,7 +79,8 @@ Nodes:
 - `search`: hybrid search over the tables, series and indicators in scope.
 - `plan`: the model fills a `QueryPlan`: the table and variable or the series, the
   level, the places, the periods and the operation. When no candidate measures what the
-  question asks, it says so and the agent refuses.
+  question asks, it says so and the agent refuses. A reply that does not fit the plan's
+  schema is asked again, and counts as one of the three attempts.
 - `validate`: the variable, category and level must exist in the table, the places at
   that level, and the periods in its range and in the years the question names. A number
   index answers only a question about the index, a change or an accumulation; a quarter
@@ -103,13 +104,18 @@ The facts and the values behind them are returned as the answer's `evidence`, wh
 faithfulness judge checks the text against.
 
 Classes and functions:
-- `system.AgentSystem(settings, durable=False)`: use as `async with`. `answer(question)`
+- `system.AgentSystem(settings, durable=False, without=frozenset())`: use as `async with`. `answer(question)`
   returns a harness `Answer`; `run(question, thread_id)` returns the whole graph state,
   and when the agent asks which place was meant, the question in `text` and the choices
   in `options`; `resume(thread_id, choice)` goes on with the user's choice.
   `stream(thread_id, question=...)` or `stream(thread_id, choice=...)` yields an `Event`
   as each node finishes, then the answer or the clarification. With `durable`, the
   checkpoints are in Postgres, as the API uses them; evaluation runs keep them in memory.
+  `without` turns off part of the graph, to measure what it adds: `verifier` keeps the
+  model's answer unchecked, `place-resolver` takes a place only by its exact name and
+  the first of several, and `hybrid-search` searches by vectors only.
+  `search(query, limit)` and `describe_table(table_id)` give the MCP server the same
+  search and table descriptions the planner sees.
 - `graph.build_graph(deps, checkpointer)` compiles the graph from a `Deps` of the model,
   the searcher, the catalog and the three API clients.
 - `validate.check(catalog, plan, today, question)` returns the repaired plan, its errors and the
@@ -168,6 +174,35 @@ are a neighbouring table with the same variable, which is not a mistake. The fix
 | Changes over time | 53.3% | 63.3% |
 | Latency p95 | 4.50 s | 5.57 s |
 | Cost per 100 questions | $0.275 | $0.319 |
+
+### Model comparison
+
+The test set, 199 questions, one question at a time. Each model ran 3 times, except
+Claude Sonnet 4.6, the large model, once; each figure is the mean of the runs:
+
+| Model | Numeric accuracy | Correct refusals | Accuracy, all questions | Latency p95 | Cost per 100 questions |
+|---|---|---|---|---|---|
+| Amazon Nova 2 Lite | 71.2% | 84.6% | 76.7% | 6.06 s | $0.305 |
+| **Claude Haiku 4.5** | **80.7%** | 89.7% | 82.9% | 4.91 s | $0.778 |
+| OpenAI gpt-oss-120b | 73.8% | 96.6% | 80.7% | 7.49 s | $0.097 |
+| Claude Sonnet 4.6 | 82.1% | 84.6% | 83.9% | 4.46 s | $2.266 |
+
+The rule, written before the runs: the cheapest model within 2 points of the best
+numeric accuracy. Claude Haiku 4.5 is 1.4 points behind Sonnet 4.6 at a third of its
+cost, so it is the agent's model. gpt-oss-120b is the cheapest, but it marks a plan
+unanswerable when unsure and refuses questions it could answer.
+
+The same agent with one part turned off, Nova 2 Lite, one run each:
+
+| Turned off | Numeric accuracy | Accuracy, all questions |
+|---|---|---|
+| Nothing | 71.2% | 76.7% |
+| The numeric verifier | 63.6% | 71.4% |
+| Hybrid search, vectors only | 65.7% | 72.4% |
+| The place resolver | 71.4% | 66.8% |
+
+Without the place resolver the agent stops asking which municipality a name means, so
+the numeric questions barely change and the ambiguous ones fail.
 
 ## Example Usage
 

@@ -101,7 +101,7 @@ HEADLINE = (
 )
 
 
-def _by_run(results: Sequence[Result]) -> list[list[Result]]:
+def by_run(results: Sequence[Result]) -> list[list[Result]]:
     runs: dict[int, list[Result]] = {}
     for result in results:
         runs.setdefault(result.run, []).append(result)
@@ -116,7 +116,7 @@ def _format(value: float, unit: str) -> str:
     return f"{value:.2f} s"
 
 
-def _cell(runs: Sequence[Sequence[Result]], metric: Metric, unit: str) -> str:
+def cell(runs: Sequence[Sequence[Result]], metric: Metric, unit: str) -> str:
     values = [v for v in (metric(run) for run in runs) if v is not None]
     if not values:
         return "n/a"
@@ -127,24 +127,24 @@ def _cell(runs: Sequence[Sequence[Result]], metric: Metric, unit: str) -> str:
 
 
 def markdown(results: Sequence[Result], *, title: str, details: Sequence[str] = ()) -> str:
-    runs = _by_run(results)
+    runs = by_run(results)
     lines = [f"# {title}", ""]
     lines += [f"- {detail}" for detail in details]
     lines += [f"- {len(runs[0]) if runs else 0} questions, {len(runs)} run(s)", ""]
     lines += ["| Metric | Value |", "|---|---|"]
-    lines += [f"| {row.label} | {_cell(runs, row.metric, row.unit)} |" for row in HEADLINE]
+    lines += [f"| {row.label} | {cell(runs, row.metric, row.unit)} |" for row in HEADLINE]
     lines += ["", "| Category | Questions | Correct |", "|---|---|---|"]
     for category in CATEGORIES:
         selected = [[r for r in run if r.category == category] for run in runs]
         count = len(selected[0]) if selected else 0
         if count:
-            lines.append(f"| {category} | {count} | {_cell(selected, accuracy, '%')} |")
+            lines.append(f"| {category} | {count} | {cell(selected, accuracy, '%')} |")
     return "\n".join(lines) + "\n"
 
 
 def failures(results: Sequence[Result], *, limit: int = 20) -> str:
     """The first wrong answers of the first run, for reading by hand."""
-    first = _by_run(results)[0] if results else []
+    first = by_run(results)[0] if results else []
     lines = ["| id | category | question | reply |", "|---|---|---|---|"]
     for result in [r for r in first if not r.correct][:limit]:
         reply = result.error or f"[{result.behavior}] {result.text}"

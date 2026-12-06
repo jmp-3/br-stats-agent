@@ -13,6 +13,7 @@ from langgraph.types import Command
 
 from br_stats_agent.agent.catalog import load_catalog
 from br_stats_agent.agent.graph import (
+    Ablation,
     AgentState,
     Deps,
     build_graph,
@@ -32,7 +33,7 @@ from br_stats_agent.http import JsonHttpClient
 from br_stats_agent.ibge.sidra import SidraClient
 from br_stats_agent.scope import load_scope
 from br_stats_agent.search.embeddings import TitanEmbedder
-from br_stats_agent.search.hybrid import Searcher
+from br_stats_agent.search.hybrid import Searcher, SearchHit
 from br_stats_agent.tracing import finish, request_span, setup_tracing
 
 
@@ -47,16 +48,23 @@ class Event:
 
 class AgentSystem:
     """Use as `async with AgentSystem(settings) as agent: await agent.answer(question)`.
-    With `durable`, conversations are checkpointed in Postgres and survive a restart."""
+    With `durable`, conversations are checkpointed in Postgres and survive a restart.
+    `without` turns parts of the graph off, for an evaluation run."""
 
     def __init__(
-        self, settings: Settings, llm: Llm | None = None, *, durable: bool = False
+        self,
+        settings: Settings,
+        llm: Llm | None = None,
+        *,
+        durable: bool = False,
+        without: frozenset[Ablation] = frozenset(),
     ) -> None:
         self.model = settings.agent_model
         self.name = f"agent {self.model}"
         self._settings = settings
         self._llm = llm or ChatLlm(settings.agent_model, settings.llm_region)
         self._durable = durable
+        self._without = without
         self._stack = AsyncExitStack()
         self._graph: Any = None
 
@@ -87,6 +95,7 @@ class AgentSystem:
             sidra=SidraClient(ibge),
             sgs=SgsClient(bcb),
             focus=OlindaClient(olinda),
+            without=self._without,
         )
         if self._durable:
             checkpointer: Any = await self._stack.enter_async_context(
@@ -94,6 +103,7 @@ class AgentSystem:
             )
         else:
             checkpointer = memory_checkpointer()
+        self._deps = deps
         self._graph = build_graph(deps, checkpointer)
         return self
 
@@ -114,6 +124,18 @@ class AgentSystem:
             state = await self._graph.ainvoke({"question": question, "usage": []}, config)
             finish(span, state)
         return _settled(state)
+
+    async def search(self, query: str, limit: int) -> list[SearchHit]:
+        """Every SIDRA table, SGS series and Focus indicator, in scope or not."""
+        return await self._deps.searcher.search(query, limit=limit)
+
+    def describe_table(self, table_id: int) -> str | None:
+        """A scope table's variables, categories, levels and periods, as the planner reads
+        them; None for a table outside the scope."""
+        if table_id not in self._deps.catalog.tables:
+            return None
+        hit = SearchHit("sidra", str(table_id), "", True, False, 0.0)
+        return self._deps.catalog.describe([hit])[0]
 
     async def resume(self, thread_id: str, choice: str) -> AgentState:
         """Go on after a clarification question with the user's choice."""

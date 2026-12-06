@@ -1,0 +1,5 @@
+{
+  "model": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+  "numeric_accuracy": 0.8,
+  "correct_refusals": 0.9
+}

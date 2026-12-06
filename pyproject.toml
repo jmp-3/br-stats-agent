@@ -3,6 +3,7 @@ name = "br-stats-agent"
 version = "0.1.0"
 description = "Portuguese-language assistant for Brazilian official statistics, with every number verified against the source"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
@@ -24,6 +25,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.2.1",
     "opentelemetry-sdk>=1.45.3",
     "opentelemetry-exporter-otlp-proto-http>=1.45.3",
+    "mcp>=2.3.0",
 ]
 
 [project.scripts]

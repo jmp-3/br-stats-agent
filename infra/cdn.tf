@@ -17,6 +17,7 @@ resource "aws_cloudfront_distribution" "app" {
   comment         = local.name
   is_ipv6_enabled = true
   price_class     = "PriceClass_100"
+  web_acl_id      = aws_wafv2_web_acl.app.arn
 
   origin {
     origin_id   = "alb"

@@ -19,6 +19,8 @@ from br_stats_agent.evals.scoring import Reply, score
 PRICES: dict[str, tuple[Decimal, Decimal]] = {
     "us.amazon.nova-2-lite-v1:0": (Decimal("0.33"), Decimal("2.75")),
     "us.anthropic.claude-haiku-4-5-20251001-v1:0": (Decimal("1.10"), Decimal("5.50")),
+    "us.anthropic.claude-sonnet-4-6": (Decimal("3.30"), Decimal("16.50")),
+    "openai.gpt-oss-120b-1:0": (Decimal("0.15"), Decimal("0.60")),
 }
 
 
