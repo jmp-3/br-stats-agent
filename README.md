@@ -5,8 +5,12 @@ Banco Central), in a conversation. An answer gives the number, its unit, period 
 place, the source table and a link, or says why the data does not exist and offers
 something close that does.
 
-I compute values, differences, rankings and accumulations in code. The model
-does no arithmetic.
+Every number is fetched from the official APIs and computed in code, and a verifier
+rejects any reply with a number the data does not have. On a benchmark of 400
+questions built from those APIs, the agent gets 80.7% of the numbers right with
+Claude Haiku 4.5, against 2.9% for a model answering on its own. Every pull request
+that is gated on that benchmark.
+
 
 https://github.com/user-attachments/assets/046cd198-f2a8-498c-93eb-5ead03335244
 
