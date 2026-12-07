@@ -39,6 +39,8 @@ from br_stats_agent.tracing import traced
 
 Behavior = Literal["answer", "clarify", "refuse"]
 Verification = Literal["model", "model retry", "template", "unchecked"]
+# Why a request was refused, for a caller that explains it or suggests another question.
+Reason = Literal["out_of_scope", "no_table", "unpublished", "no_data", "place", "plan", "error"]
 # Parts of the graph an evaluation run can turn off, to measure what each one adds.
 Ablation = Literal["verifier", "place-resolver", "hybrid-search"]
 
@@ -53,12 +55,15 @@ ANSWER_ATTEMPTS = 2
 
 ROUTER_PROMPT = """You route questions, written in Portuguese, for an assistant that \
 answers with Brazilian official statistics. IBGE covers population, the census, \
-inflation (IPCA), GDP, unemployment and agriculture. Banco Central covers the Selic, \
-the dollar exchange rate and the Focus market expectations. Anything else is out of \
-scope: advice, forecasts, opinions, or data from other institutions.
+inflation (IPCA, IPCA-15, INPC), GDP, employment and income, agriculture, livestock, \
+industry, retail and services, for Brasil, its states and its municipalities. Banco \
+Central covers the Selic, the dollar exchange rate and the Focus market expectations. \
+Out of scope: advice, forecasts, opinions, and data from other institutions.
 
-Route by topic only, never by date: a question about a period not published yet goes to \
-its institution, and code answers with the latest period published."""
+Route by topic only, never by date or place: a question about a period not published \
+yet goes to its institution, and code answers with the latest period published. When \
+a question asks for a statistic and you are unsure whether it is published, route it \
+to the institution: code refuses later when no table measures it."""
 
 PLANNER_PROMPT = """You turn a question, written in Portuguese, into one data request. \
 Choose one of the candidate tables, series or indicators listed, and only ids that it \
@@ -88,6 +93,8 @@ source."""
 OUT_OF_SCOPE = (
     "Essa pergunta está fora do que eu respondo: estatísticas oficiais do IBGE e do Banco Central."
 )
+NO_TABLE = "Não encontrei, entre as tabelas do meu escopo, uma que meça isso."
+NO_PLAN = "Não consegui montar a consulta para essa pergunta."
 
 _FOCUS_UNITS = {"IPCA": "%", "Selic": "% a.a.", "Câmbio": "R$/US$", "PIB Total": "%"}
 
@@ -110,6 +117,7 @@ class AgentState(TypedDict, total=False):
     feedback: str
     verification: Verification
     behavior: Behavior
+    reason: Reason
     text: str
     options: list[str]
     usage: Annotated[list[Usage], operator.add]
@@ -149,12 +157,16 @@ def memory_checkpointer() -> InMemorySaver:
     return InMemorySaver(serde=serializer())
 
 
-class _Stop(Exception):
-    """The request cannot go on: the reply says why."""
+def _refused(reason: Reason, text: str) -> AgentState:
+    return {"behavior": "refuse", "reason": reason, "text": text}
 
-    def __init__(self, behavior: Behavior, text: str) -> None:
+
+class _Stop(Exception):
+    """The request cannot go on: the refusal says why."""
+
+    def __init__(self, reason: Reason, text: str) -> None:
         super().__init__(text)
-        self.behavior = behavior
+        self.reason = reason
         self.text = text
 
 
@@ -163,7 +175,7 @@ class _NoData(_Stop):
     population estimates for a census year. `error` tells the planner."""
 
     def __init__(self, error: str) -> None:
-        super().__init__("refuse", "Não há dados publicados para esse período ou lugar.")
+        super().__init__("no_data", "Não há dados publicados para esse período ou lugar.")
         self.error = error
 
 
@@ -179,7 +191,7 @@ def build_graph(
         return {"destination": result.destination, "usage": [usage]}
 
     async def refuse(state: AgentState) -> AgentState:
-        return {"behavior": "refuse", "text": OUT_OF_SCOPE}
+        return _refused("out_of_scope", OUT_OF_SCOPE)
 
     async def search(state: AgentState) -> AgentState:
         return {"hits": await _search(deps, state["question"], SEARCH_LIMIT)}
@@ -190,10 +202,7 @@ def build_graph(
             hits = await _search(deps, state["question"], RETRY_SEARCH_LIMIT)
         candidates = deps.catalog.describe(hits)
         if not candidates:
-            return {
-                "behavior": "refuse",
-                "text": "Não encontrei uma tabela do meu escopo que responda a essa pergunta.",
-            }
+            return _refused("no_table", NO_TABLE)
         prompt = (
             f"Today: {date.today().isoformat()}\n\nCandidates:\n\n"
             + "\n\n".join(candidates)
@@ -216,8 +225,7 @@ def build_graph(
                     return {
                         "plan_attempts": attempts,
                         "usage": usages,
-                        "behavior": "refuse",
-                        "text": "Não consegui montar a consulta para essa pergunta.",
+                        **_refused("plan", NO_PLAN),
                     }
                 prompt += f"\n\nYour previous reply was not a valid plan: {invalid}\nTry again."
                 continue
@@ -230,18 +238,25 @@ def build_graph(
             "usage": usages,
         }
         if not result.answerable:
-            update.update({"behavior": "refuse", "text": OUT_OF_SCOPE})
+            update.update(_refused("no_table", NO_TABLE))
         return update
 
     async def validate(state: AgentState) -> AgentState:
         result = check(deps.catalog, state["plan"], date.today(), state["question"])
         if result.errors and state["plan_attempts"] >= PLAN_ATTEMPTS:
-            return {
-                "plan": result.plan,
-                "errors": result.errors,
-                "behavior": "refuse",
-                "text": "Não consegui montar a consulta para essa pergunta.",
-            }
+            unknown = [
+                name
+                for name in result.plan.places
+                if not any(deps.catalog.places(name, level) for level in ("n3", "n6"))
+            ]
+            refusal = (
+                _refused(
+                    "place", f"Não encontrei {', '.join(unknown)} entre os estados e municípios."
+                )
+                if unknown
+                else _refused("plan", NO_PLAN)
+            )
+            return {"plan": result.plan, "errors": result.errors, **refusal}
         return {"plan": result.plan, "errors": result.errors, "latest": result.latest}
 
     async def resolve(state: AgentState) -> AgentState:
@@ -257,7 +272,7 @@ def build_graph(
             if "place-resolver" in deps.without:
                 exact = deps.catalog.places(name, level, fuzzy=False)
                 if not exact:
-                    return {"behavior": "refuse", "text": f"Não encontrei {name}."}
+                    return _refused("place", f"Não encontrei {name}.")
                 places.append(exact[0])
                 continue
             name = deps.catalog.state_named_in(name, state["question"])
@@ -276,10 +291,9 @@ def build_graph(
                 )
                 chosen_place = _choose(deps.catalog, found, str(choice))
                 if chosen_place is None:
-                    return {
-                        "behavior": "refuse",
-                        "text": f"Não reconheci {choice!r} entre {', '.join(options)}.",
-                    }
+                    return _refused(
+                        "place", f"Não reconheci {choice!r} entre {', '.join(options)}."
+                    )
                 chosen[key] = chosen_place
                 found = [chosen_place]
             places.extend(found)
@@ -289,17 +303,19 @@ def build_graph(
         plan, places = state["plan"], state["places"]
         try:
             if state.get("latest"):
-                return {"behavior": "refuse", "text": await _unpublished(deps, state)}
+                return _refused("unpublished", await _unpublished(deps, state))
             points, source = await _fetch(deps, plan, places)
             facts = compute(plan.operation, points, plan.top)
         except _NoData as empty:
             if state["plan_attempts"] < PLAN_ATTEMPTS:
                 return {"errors": [empty.error]}
-            return {"behavior": empty.behavior, "text": empty.text}
+            return _refused(empty.reason, empty.text)
         except _Stop as stop:
-            return {"behavior": stop.behavior, "text": stop.text}
-        except (ApiError, ComputeError) as exc:
-            return {"behavior": "refuse", "text": f"Não consegui obter esses dados: {exc}"}
+            return _refused(stop.reason, stop.text)
+        except ComputeError as exc:
+            return _refused("no_data", f"Não consegui calcular a resposta: {exc}")
+        except ApiError as exc:
+            return _refused("error", f"Não consegui obter esses dados: {exc}")
         return {"points": points, "source": source, "facts": facts}
 
     async def answer(state: AgentState) -> AgentState:
@@ -454,11 +470,11 @@ def _ranked(catalog: Catalog, plan: QueryPlan) -> tuple[str, list[Place]]:
     if level_of(catalog, plan) == "n3":
         states = catalog.region_states(within) if within else list(catalog.states)
         if not states:
-            raise _Stop("refuse", f"Não reconheci a região {within!r}.")
+            raise _Stop("place", f"Não reconheci a região {within!r}.")
         return ",".join(s.code for s in states), states
     state = catalog.places(within, "n3")
     if len(state) != 1:
-        raise _Stop("refuse", f"Não reconheci o estado {within!r}.")
+        raise _Stop("place", f"Não reconheci o estado {within!r}.")
     return f"in n3 {state[0].code}", []
 
 
@@ -473,7 +489,7 @@ async def _fetch(deps: Deps, plan: QueryPlan, places: list[Place]) -> tuple[list
 async def _fetch_sidra(deps: Deps, plan: QueryPlan, places: list[Place]) -> tuple[list[Point], str]:
     catalog = deps.catalog
     if plan.table not in catalog.tables or plan.variable is None or not plan.periods:
-        raise _Stop("refuse", "Não consegui montar a consulta para essa pergunta.")
+        raise _Stop("plan", NO_PLAN)
     level = level_of(catalog, plan)
     frequency = catalog.frequency(plan.table)
     periods = [sidra_period(period, frequency) for period in plan.periods]
@@ -536,18 +552,19 @@ def _classifications(table: TableMetadata, plan: QueryPlan) -> dict[str, list[st
     if category not in {c.id for c in classification.categories}:
         whole = [c for c in classification.categories if normalize(c.name).startswith(WHOLE)]
         if not whole:
-            raise _Stop("refuse", f"Não sei qual categoria de {classification.name} usar.")
+            raise _Stop("plan", f"Não sei qual categoria de {classification.name} usar.")
         category = whole[0].id
     return {str(classification.id): [str(category)]}
 
 
 async def _fetch_sgs(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
     if plan.series is None or plan.day is None:
-        raise _Stop("refuse", "Não consegui montar a consulta para essa pergunta.")
+        raise _Stop("plan", NO_PLAN)
     day = date.fromisoformat(plan.day)
     found = await deps.sgs.series(plan.series, day, day)
     if not found:
-        raise _Stop("refuse", f"A série {plan.series} não tem valor em {day.strftime('%d/%m/%Y')}.")
+        when = day.strftime("%d/%m/%Y")
+        raise _Stop("no_data", f"A série {plan.series} não tem valor em {when}.")
     series = next((s for s in deps.catalog.scope.sgs_series if s.code == plan.series), None)
     name = series.name if series else f"série {plan.series}"
     unit = "R$/US$" if "câmbio" in name.lower() else "% a.a."
@@ -562,7 +579,7 @@ async def _fetch_sgs(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
 
 async def _fetch_focus(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
     if plan.indicator is None or plan.collection_date is None or plan.target_year is None:
-        raise _Stop("refuse", "Não consegui montar a consulta para essa pergunta.")
+        raise _Stop("plan", NO_PLAN)
     day = date.fromisoformat(plan.collection_date)
     rows = []
     # Focus is collected on business days; a weekend date reads the Friday before.
@@ -582,7 +599,7 @@ async def _fetch_focus(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
         None,
     )
     if row is None or row.median is None:
-        raise _Stop("refuse", "Não há expectativa Focus publicada para essa data e esse ano.")
+        raise _Stop("no_data", "Não há expectativa Focus publicada para essa data e esse ano.")
     unit = _FOCUS_UNITS.get(plan.indicator, "")
     label = f"mediana para {plan.target_year}, coletada em {day.strftime('%d/%m/%Y')}"
     return [Point(None, day.isoformat(), label, row.median, unit)], (

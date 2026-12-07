@@ -13,9 +13,9 @@ class Route(BaseModel):
     """Where a question goes."""
 
     destination: Literal["ibge", "bcb", "out_of_scope"] = Field(
-        description="ibge for IBGE statistics, bcb for Banco Central series and Focus "
-        "expectations, out_of_scope for anything else (advice, forecasts, opinions, "
-        "other institutions)"
+        description="ibge for IBGE statistics of Brasil, its states or its municipalities, "
+        "bcb for Banco Central series and Focus expectations, out_of_scope for advice, "
+        "forecasts, opinions and other institutions"
     )
 
 

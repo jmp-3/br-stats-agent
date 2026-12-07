@@ -15,6 +15,7 @@ from br_stats_agent.agent.catalog import Catalog
 from br_stats_agent.agent.compute import ComputeError, Fact, Point, compute
 from br_stats_agent.agent.format import number
 from br_stats_agent.agent.graph import (
+    NO_TABLE,
     Ablation,
     Deps,
     build_graph,
@@ -430,11 +431,11 @@ async def test_a_retry_searches_for_more_candidates() -> None:
 
 
 async def test_a_plan_still_invalid_after_two_retries_is_refused() -> None:
-    llm = FakeLlm("ibge", _plan(["Curitiba"], level="n6"))
+    llm = FakeLlm("ibge", _plan(["Bahia"], level="n3", variable=999))
 
-    state = await _graph(llm).ainvoke({"question": "População de Curitiba", "usage": []}, THREAD)
+    state = await _graph(llm).ainvoke({"question": "População da Bahia", "usage": []}, THREAD)
 
-    assert state["behavior"] == "refuse"
+    assert (state["behavior"], state["reason"]) == ("refuse", "plan")
     assert state["plan_attempts"] == 3
 
 
@@ -446,7 +447,7 @@ async def test_an_unpublished_period_is_refused_with_the_latest_one_and_its_valu
         {"question": "População da Bahia em 2024", "usage": []}, THREAD
     )
 
-    assert state["behavior"] == "refuse"
+    assert (state["behavior"], state["reason"]) == ("refuse", "unpublished")
     assert "O período mais recente da tabela 4709 do IBGE é 2022" in state["text"]
     assert "14.141.626 Pessoas" in state["text"]
     assert sidra.queries[0].periods == ["2022"]
@@ -477,8 +478,28 @@ async def test_an_out_of_scope_question_is_refused_without_a_search() -> None:
 
     state = await _graph(llm).ainvoke({"question": "Qual ação devo comprar?", "usage": []}, THREAD)
 
-    assert state["behavior"] == "refuse"
+    assert (state["behavior"], state["reason"]) == ("refuse", "out_of_scope")
     assert len(llm.prompts) == 1
+
+
+async def test_a_plan_no_candidate_measures_is_refused_as_no_table() -> None:
+    llm = FakeLlm("ibge", _plan(["Bahia"], level="n3", answerable=False))
+
+    state = await _graph(llm).ainvoke(
+        {"question": "Número de bibliotecas na Bahia", "usage": []}, THREAD
+    )
+
+    assert (state["behavior"], state["reason"]) == ("refuse", "no_table")
+    assert state["text"] == NO_TABLE
+
+
+async def test_a_place_that_does_not_exist_is_refused_by_name() -> None:
+    llm = FakeLlm("ibge", _plan(["Xyzópolis"], level="n6"))
+
+    state = await _graph(llm).ainvoke({"question": "População de Xyzópolis", "usage": []}, THREAD)
+
+    assert (state["behavior"], state["reason"]) == ("refuse", "place")
+    assert "Xyzópolis" in state["text"]
 
 
 async def test_without_the_verifier_a_wrong_number_reaches_the_reply() -> None:
@@ -510,7 +531,7 @@ async def test_without_the_place_resolver_a_misspelled_place_is_not_found() -> N
 
     state = await graph.ainvoke({"question": "População de Campinass", "usage": []}, THREAD)
 
-    assert state["behavior"] == "refuse"
+    assert (state["behavior"], state["reason"]) == ("refuse", "place")
     assert "Campinass" in state["text"]
 
 

@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-from br_stats_agent.agent.graph import AgentState, evidence
+from br_stats_agent.agent.graph import AgentState, Reason, evidence
 from br_stats_agent.search.hybrid import SearchHit
 
 INSTRUCTIONS = """Brazilian official statistics from IBGE and Banco Central. \
@@ -44,6 +44,7 @@ class Table(BaseModel):
 class Reply(BaseModel):
     behavior: Literal["answer", "clarify", "refuse"]
     text: str
+    reason: Reason | None = Field(default=None, description="With `refuse`: why")
     options: list[str] = Field(
         default_factory=list, description="With `clarify`: the places to choose from"
     )
@@ -114,6 +115,7 @@ def _reply(state: AgentState, thread_id: str) -> Reply:
     return Reply(
         behavior=behavior,
         text=state.get("text", ""),
+        reason=state.get("reason"),
         options=state.get("options", []),
         thread_id=thread_id,
         evidence=evidence(state) if behavior == "answer" else [],
