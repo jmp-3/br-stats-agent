@@ -264,16 +264,27 @@ async def stream_chat(graph: Any, thread_id: str, message: str) -> AsyncIterator
 
 
 def with_sources(text: str, answers: Sequence[str]) -> str:
-    """The reply with the `Fonte:` line of each verified answer whose link it left out."""
+    """The reply with the `Fonte:` line of each verified answer whose link it left out.
+    A `Fonte:` line the model wrote without a link gives way to the full one."""
     lines = dict.fromkeys(
-        line for answer in answers for line in answer.splitlines() if line.startswith("Fonte:")
+        line for answer in answers for line in answer.splitlines() if _is_source(line)
     )
     missing = [line for line in lines if _link(line) not in text]
-    return "\n\n".join([text, *missing]) if missing else text
+    if not missing:
+        return text
+    kept = [line for line in text.splitlines() if not _is_source(line) or _URL.search(line)]
+    return "\n\n".join(["\n".join(kept).strip(), *missing])
+
+
+_URL = re.compile(r"https?://[^\s)]+")
+
+
+def _is_source(line: str) -> bool:
+    return line.lstrip("*_ ").startswith("Fonte:")
 
 
 def _link(line: str) -> str:
-    found = re.search(r"https?://[^\s)]+", line)
+    found = _URL.search(line)
     return found.group(0) if found else line
 
 
