@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -51,6 +52,27 @@ def verify(text: str, facts: Sequence[Fact], points: Sequence[Point], context: s
     found = numbers_in(text)
     missing = [f for f in facts if not matches(_expected(f.value, f.unit), found)]
     return Verdict(unsupported, missing)
+
+
+def unsupported(text: str, sources: Sequence[str]) -> list[Decimal]:
+    """The numbers in a chat reply that no source has: the tool results and the user's
+    messages. A year or a short duration ("12 meses") is allowed: it names a period, not a
+    value. A long one, as a life expectancy of 76 anos, is checked."""
+    values = [_expected(n, "") for n in numbers_in(" ".join(sources))]
+    text = _DURATION.sub(lambda m: "" if int(m.group(1)) <= MAX_DURATION else m.group(0), text)
+
+    def supported(readings: list[Decimal]) -> bool:
+        return any(_is_year(n) or any(matches(v, [n]) for v in values) for n in readings)
+
+    return [r[0] for r in number_readings(text) if not supported(r)]
+
+
+MAX_DURATION = 24
+_DURATION = re.compile(r"\b(\d+)\s+(?:dias?|semanas?|m[eê]s(?:es)?|trimestres?|anos?)\b", re.I)
+
+
+def _is_year(n: Decimal) -> bool:
+    return n == n.to_integral_value() and 1900 <= n <= 2100
 
 
 def template(facts: Sequence[Fact]) -> str:

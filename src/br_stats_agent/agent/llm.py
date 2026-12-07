@@ -33,6 +33,14 @@ class Llm(Protocol):
     async def text(self, system: str, prompt: str) -> tuple[str, Usage]: ...
 
 
+class ChatModel(Protocol):
+    """A model in a conversation, which may call the tools it is given."""
+
+    async def respond(
+        self, system: str, messages: Sequence[BaseMessage], tools: Sequence[dict[str, Any]]
+    ) -> tuple[AIMessage, Usage]: ...
+
+
 def _messages(system: str, prompt: str) -> Sequence[BaseMessage]:
     return [SystemMessage(system), HumanMessage(prompt)]
 
@@ -97,3 +105,10 @@ class ChatLlm:
         message = await self._chat.ainvoke(_messages(system, prompt))
         assert isinstance(message, AIMessage)
         return message.text, _usage(self.model, message)
+
+    async def respond(
+        self, system: str, messages: Sequence[BaseMessage], tools: Sequence[dict[str, Any]]
+    ) -> tuple[AIMessage, Usage]:
+        message = await self._chat.bind_tools(tools).ainvoke([SystemMessage(system), *messages])
+        assert isinstance(message, AIMessage)
+        return message, _usage(self.model, message)

@@ -6,6 +6,9 @@ its own. The LLM routes the question, plans the data request and words the answe
 checks the plan, resolves the places, queries the APIs, computes every number and checks
 every number in the answer.
 
+A second, smaller graph holds a conversation and calls the first as a tool: see
+[Chat](#chat).
+
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "20px"}, "flowchart": {"padding": 20, "wrappingWidth": 320}}}%%
 flowchart TD
@@ -26,7 +29,7 @@ flowchart TD
     verify["`**verify**
     Code checks every number against the data and adds the source`"]
     refuse["`**refuse**
-    Out of scope, a period not published yet, or no data`"]
+    Out of scope, no table, a period not published yet, no data or an unknown place, with the reason`"]
     route --> search --> plan --> validate --> resolve --> fetch --> answer --> verify
     validate -. "error, at most 2 retries" .-> plan
     fetch -. "no value" .-> plan
@@ -42,6 +45,7 @@ agent module is structured in the following way:
     .../agent
     ├── __init__.py
     ├── catalog.py
+    ├── chat.py
     ├── compute.py
     ├── format.py
     ├── graph.py
@@ -71,11 +75,13 @@ Files:
 - `graph.py`: the nodes, the prompts and the graph.
 - `system.py`: the agent as a harness `System`, holding the database pool, the API
   clients and the checkpointer for a whole run.
+- `chat.py`: the conversation graph, its prompt and its tools.
 
 Nodes:
 - `route`: the model sends the question to IBGE, Banco Central or a refusal. It routes
   by topic only and is given today's date, so a period not published yet is not taken
-  for a forecast.
+  for a forecast. When unsure, it sends a statistic to an institution: the planner
+  refuses later if no table measures it.
 - `search`: hybrid search over the tables, series and indicators in scope.
 - `plan`: the model fills a `QueryPlan`: the table and variable or the series, the
   level, the places, the periods and the operation. When no candidate measures what the
@@ -103,6 +109,10 @@ Nodes:
 The facts and the values behind them are returned as the answer's `evidence`, which the
 faithfulness judge checks the text against.
 
+A refusal carries a `reason`: `out_of_scope`, `no_table` (no table in scope measures it),
+`unpublished`, `no_data`, `place`, `plan` (no valid plan after three attempts) or
+`error` (an API failed).
+
 Classes and functions:
 - `system.AgentSystem(settings, durable=False, without=frozenset())`: use as `async with`. `answer(question)`
   returns a harness `Answer`; `run(question, thread_id)` returns the whole graph state,
@@ -114,17 +124,57 @@ Classes and functions:
   `without` turns off part of the graph, to measure what it adds: `verifier` keeps the
   model's answer unchecked, `place-resolver` takes a place only by its exact name and
   the first of several, and `hybrid-search` searches by vectors only.
-  `search(query, limit)` and `describe_table(table_id)` give the MCP server the same
-  search and table descriptions the planner sees.
+  `search(query, limit)` and `describe_table(table_id)` give the MCP server and the chat
+  the same search and table descriptions the planner sees. `chat(thread_id, message)`
+  yields a `step` event for each tool the chat calls, then its `answer`.
 - `graph.build_graph(deps, checkpointer)` compiles the graph from a `Deps` of the model,
   the searcher, the catalog and the three API clients.
 - `validate.check(catalog, plan, today, question)` returns the repaired plan, its errors and the
   latest period when the plan asks for one not published.
 - `verify.verify(text, facts, points, context)` returns the unsupported numbers and the
-  missing facts.
+  missing facts. `verify.unsupported(text, sources)` returns the numbers of a chat reply
+  that no source has.
 - `compute.compute(operation, points, top)` returns the `Fact`s of an operation; a
   ranking lists `top` places, 3 when the question gives no number.
 - `catalog.load_catalog(pool, scope)` and `Catalog.places(name, level)`.
+
+## Chat
+
+`chat.build_chat(model, backend, checkpointer)` is the conversation. The model sees the
+recent messages, what the assistant covers, and these tools:
+
+| Tool | What it does |
+|---|---|
+| `ask` | runs the graph above on one question and returns its answer, its clarification with a `thread_id`, or its refusal with the reason |
+| `choose` | answers a clarification on the graph's `thread_id` |
+| `search_tables` | the hybrid search, and whether each table is in scope |
+| `describe_table` | a scope table's variables, levels and periods |
+
+```mermaid
+flowchart LR
+    respond["`**respond**
+    The LLM replies or calls tools`"]
+    tools["`**tools**
+    Code runs each call`"]
+    check["`**check**
+    Code checks every number in the reply`"]
+    respond -- "tool calls" --> tools --> respond
+    respond -- "reply" --> check
+    check -. "1 retry" .-> respond
+```
+
+The model turns a follow-up, such as "e em 2020?", into a complete question for `ask`.
+When `ask` refuses, the prompt has it say why and offer something close that exists,
+such as the state's figure for a municipality, or the latest period.
+
+`check` holds the reply to the graph's rule: every number must appear in a tool result
+or in the user's messages, within 0.5%. Years and durations of up to 24 days, months or
+years are allowed. A reply that fails is written again once with the numbers listed; a
+second failure is replaced by the graph's verified answers of that turn, or by an
+apology when there are none. The messages are checkpointed like the graph's.
+
+The conversation has no benchmark. `tests/test_chat_live.py` runs ten scripted
+conversations against the real model and checks which tools each message calls.
 
 ## Results
 

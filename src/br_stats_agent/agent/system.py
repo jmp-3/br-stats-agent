@@ -12,6 +12,7 @@ from uuid import uuid4
 from langgraph.types import Command
 
 from br_stats_agent.agent.catalog import load_catalog
+from br_stats_agent.agent.chat import build_chat, stream_chat
 from br_stats_agent.agent.graph import (
     Ablation,
     AgentState,
@@ -21,7 +22,7 @@ from br_stats_agent.agent.graph import (
     memory_checkpointer,
     serializer,
 )
-from br_stats_agent.agent.llm import ChatLlm, Llm
+from br_stats_agent.agent.llm import ChatLlm, ChatModel, Llm
 from br_stats_agent.bcb.olinda import OlindaClient
 from br_stats_agent.bcb.sgs import SgsClient
 from br_stats_agent.cache import PostgresResponseCache
@@ -56,17 +57,23 @@ class AgentSystem:
         settings: Settings,
         llm: Llm | None = None,
         *,
+        chat_model: ChatModel | None = None,
         durable: bool = False,
         without: frozenset[Ablation] = frozenset(),
     ) -> None:
         self.model = settings.agent_model
         self.name = f"agent {self.model}"
         self._settings = settings
-        self._llm = llm or ChatLlm(settings.agent_model, settings.llm_region)
+        if llm is None or chat_model is None:
+            model = ChatLlm(settings.agent_model, settings.llm_region)
+            llm, chat_model = llm or model, chat_model or model
+        self._llm = llm
+        self._chat_model = chat_model
         self._durable = durable
         self._without = without
         self._stack = AsyncExitStack()
         self._graph: Any = None
+        self._chat: Any = None
 
     async def __aenter__(self) -> Self:
         settings = self._settings
@@ -105,6 +112,7 @@ class AgentSystem:
             checkpointer = memory_checkpointer()
         self._deps = deps
         self._graph = build_graph(deps, checkpointer)
+        self._chat = build_chat(self._chat_model, self, checkpointer)
         return self
 
     async def __aexit__(
@@ -155,6 +163,13 @@ class AgentSystem:
             payload["usage"] = []
         return stream_events(self._graph, payload, thread_id)
 
+    async def chat(self, thread_id: str, message: str) -> AsyncIterator[Event]:
+        """One message of a conversation: a `step` for each tool the model calls, then
+        the `answer`."""
+        async for event in stream_chat(self._chat, thread_id, message):
+            kind = event.pop("kind")
+            yield Event(kind, event)
+
     async def answer(self, question: str) -> Answer:
         state = await self.run(question)
         reply = Reply(behavior=state["behavior"], text=state["text"])
@@ -186,6 +201,7 @@ async def stream_events(graph: Any, payload: Any, thread_id: str) -> AsyncIterat
         {
             "thread_id": thread_id,
             "behavior": state.get("behavior"),
+            "reason": state.get("reason"),
             "text": state.get("text", ""),
             "source": state.get("source"),
         },
