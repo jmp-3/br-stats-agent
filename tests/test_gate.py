@@ -65,4 +65,18 @@ def test_the_baseline_survives_a_round_trip(tmp_path: Path) -> None:
     baseline = baseline_of(_run(8, 9), "m")
     baseline.save(tmp_path / "b.json")
 
-    assert Baseline.load(tmp_path / "b.json") == BASELINE
+    loaded = Baseline.load(tmp_path / "b.json")
+    assert loaded == baseline
+    assert (loaded.numeric_accuracy, loaded.correct_refusals) == (0.8, 0.9)
+    assert loaded.correct == sorted(f"q-{n}" for n in (*range(8), *range(10, 19)))
+
+
+def test_the_questions_that_changed_are_named() -> None:
+    baseline = Baseline("m", 0.8, 0.9, correct=[f"q-{n}" for n in (*range(8), *range(10, 19))])
+    run = _run(8, 9)
+    run[7] = run[7].model_copy(update={"correct": False, "text": "Não encontrei | nada."})
+
+    verdict = check(run, baseline, "m")
+
+    assert "### Questions that changed" in verdict.markdown
+    assert "| q-7 pergunta | **wrong** | Não encontrei \\| nada. |" in verdict.markdown

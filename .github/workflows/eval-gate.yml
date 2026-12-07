@@ -87,6 +87,13 @@ jobs:
           gh pr comment ${{ github.event.pull_request.number }} \
             --body-file benchmark/runs/pr/gate.md --edit-last --create-if-none
 
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-gate-results
+          path: benchmark/runs/pr
+
       - name: Fail when a gated metric fell
         if: steps.gate.outcome == 'failure'
         run: exit 1

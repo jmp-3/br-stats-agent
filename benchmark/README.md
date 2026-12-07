@@ -11,7 +11,7 @@ The values were read from the IBGE and Banco Central APIs on 2 December 2026.
 | `questions/dev.jsonl` | 201 | develop and tune the assistant |
 | `questions/test.jsonl` | 199 | final measurement, read only for reported results |
 | `questions/ci.jsonl` | 40 | the CI gate, 5 per category, taken from the development set |
-| `ci-baseline.json` | | the CI set's numeric accuracy and correct refusals the gate compares with |
+| `ci-baseline.json` | | the CI set's numeric accuracy, correct refusals and the ids of the questions answered right, which the gate compares with |
 | `questions/all.jsonl` | 400 | both sets together, as generated |
 | `questions/out_of_scope.yaml` | 40 | the hand-written out-of-scope questions |
 | `questions/paraphrases.json` | | the cached paraphrases |

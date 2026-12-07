@@ -312,8 +312,10 @@ test.
 On a pull request that changes the agent, the search or the scope, the Evaluation gate
 workflow runs the 40 questions of the CI set through the agent and comments the
 results and their cost on the pull request. It fails when numeric accuracy or correct
-refusals fall more than 2 points below `benchmark/ci-baseline.json`. Pull requests
-from forks are skipped, as they get no AWS role.
+refusals fall more than 2 points below `benchmark/ci-baseline.json`. The comment names
+each question that went from right to wrong, or back, with its reply, and the run's
+results are kept as the `eval-gate-results` artifact. Pull requests from forks are
+skipped, as they get no AWS role.
 
 The runner's database starts empty, so the workflow restores a dump of the catalogue
 and the search index from a private bucket. After `terraform apply`, upload the dump
