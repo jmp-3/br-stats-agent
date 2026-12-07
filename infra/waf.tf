@@ -29,7 +29,7 @@ resource "aws_wafv2_web_acl" "app" {
         scope_down_statement {
           or_statement {
             dynamic "statement" {
-              for_each = ["/ask", "/resume"]
+              for_each = ["/ask", "/resume", "/chat"]
               content {
                 byte_match_statement {
                   search_string         = statement.value

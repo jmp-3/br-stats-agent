@@ -20,7 +20,7 @@ variable "create_github_oidc_provider" {
 }
 
 variable "questions_per_5_minutes" {
-  description = "Requests to /ask and /resume one IP may make in five minutes before CloudFront answers 429"
+  description = "Requests to /chat, /ask and /resume one IP may make in five minutes before CloudFront answers 429"
   type        = number
   default     = 20
 }

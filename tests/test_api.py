@@ -13,6 +13,8 @@ from br_stats_agent.agent.system import Event, stream_events
 from br_stats_agent.api import create_app
 from tests.test_agent import FakeLlm, _graph, _plan
 
+C1, T1, T2 = "c" * 32, "a" * 32, "b" * 32
+
 
 class FakeAgent:
     def __init__(self, events: list[Event] | None = None, fail: bool = False) -> None:
@@ -28,6 +30,11 @@ class FakeAgent:
             yield event
         if self.fail:
             raise RuntimeError("Bedrock is down")
+
+    async def chat(self, thread_id: str, message: str) -> AsyncIterator[Event]:
+        self.calls.append({"thread_id": thread_id, "message": message})
+        for event in self.events:
+            yield event
 
 
 def _client(agent: FakeAgent) -> TestClient:
@@ -66,18 +73,38 @@ def test_ask_streams_the_steps_and_the_answer_with_a_new_thread() -> None:
     assert len(agent.calls[0]["thread_id"]) == 32
 
 
+def test_chat_streams_the_tools_and_the_reply_and_keeps_the_thread() -> None:
+    agent = FakeAgent(
+        [
+            Event("step", {"tool": "ask", "question": "PIB de Campinas em 2021"}),
+            Event("answer", {"thread_id": C1, "text": "72.946.910 mil reais"}),
+        ]
+    )
+    with _client(agent) as client:
+        response = client.post("/chat", json={"message": "e em 2021?", "thread_id": C1})
+
+    assert [kind for kind, _ in _events(response.text)] == ["step", "answer"]
+    assert agent.calls == [{"thread_id": C1, "message": "e em 2021?"}]
+
+
+def test_a_thread_id_the_client_made_up_is_rejected() -> None:
+    with _client(FakeAgent()) as client:
+        assert client.post("/chat", json={"message": "oi", "thread_id": "c1"}).status_code == 422
+        assert client.post("/resume", json={"thread_id": "t1", "choice": "RS"}).status_code == 422
+
+
 def test_resume_goes_on_with_the_choice_in_the_same_thread() -> None:
     agent = FakeAgent([Event("answer", {"behavior": "answer", "text": "12.400"})])
     with _client(agent) as client:
-        client.post("/resume", json={"thread_id": "t1", "choice": "RS"})
+        client.post("/resume", json={"thread_id": T1, "choice": "RS"})
 
-    assert agent.calls == [{"thread_id": "t1", "question": None, "choice": "RS"}]
+    assert agent.calls == [{"thread_id": T1, "question": None, "choice": "RS"}]
 
 
 def test_a_failure_midway_ends_the_stream_with_an_error_event() -> None:
     agent = FakeAgent([Event("step", {"node": "route"})], fail=True)
     with _client(agent) as client:
-        response = client.post("/ask", json={"question": "x", "thread_id": "t2"})
+        response = client.post("/ask", json={"question": "x", "thread_id": T2})
 
     assert response.status_code == 200
     assert [kind for kind, _ in _events(response.text)] == ["step", "error"]
@@ -89,7 +116,7 @@ def test_the_page_is_served_at_the_root() -> None:
         response = client.get("/")
 
     assert response.headers["content-type"].startswith("text/html")
-    assert "fetch(path" in response.text
+    assert 'fetch("/chat"' in response.text
 
 
 def test_an_empty_question_is_rejected() -> None:
