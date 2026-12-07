@@ -11,6 +11,7 @@ resource "aws_db_instance" "db" {
   instance_class              = "db.t4g.micro"
   allocated_storage           = 20
   storage_type                = "gp3"
+  storage_encrypted           = true
   db_name                     = "bsa"
   username                    = "bsa"
   manage_master_user_password = true

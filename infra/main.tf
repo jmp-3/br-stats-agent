@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 }
 
@@ -46,5 +50,6 @@ data "aws_subnets" "default" {
 }
 
 locals {
-  name = "br-stats-agent"
+  name          = "br-stats-agent"
+  origin_header = "X-Origin-Verify"
 }
