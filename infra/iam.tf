@@ -53,9 +53,18 @@ resource "aws_iam_role_policy" "task_bedrock" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "task_xray" {
-  role       = aws_iam_role.task.name
-  policy_arn = "arn:aws:iam::aws:policy/AWSXrayWriteOnlyAccess"
+# The OpenTelemetry endpoint of X-Ray takes spans with PutSpans, which the managed
+# AWSXrayWriteOnlyAccess policy does not allow.
+resource "aws_iam_role_policy" "task_xray" {
+  role = aws_iam_role.task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["xray:PutSpans"]
+      Resource = "*"
+    }]
+  })
 }
 
 # The deploy workflow signs in with GitHub's OIDC token, so no AWS key is stored in GitHub.
