@@ -174,8 +174,8 @@ or in the user's messages, within 0.5%. Years and durations of up to 24 days, mo
 years are allowed. A reply that fails is written again once with the numbers listed; a
 second failure is replaced by the graph's verified answers of that turn, or by an
 apology when there are none. A reply that passes but leaves out the link of an answer
-it used gets that answer's `Fonte:` line appended. The messages are checkpointed like
-the graph's.
+it used gets that answer's `Fonte:` line appended, in place of any `Fonte:` line it
+wrote without the link. The messages are checkpointed like the graph's.
 
 The conversation has no benchmark. `tests/test_chat_live.py` runs eleven scripted
 conversations against the real model and checks which tools each message calls.

@@ -118,6 +118,17 @@ async def test_the_source_is_added_when_the_reply_leaves_its_link_out() -> None:
     assert kept == linked
 
 
+async def test_a_source_line_the_model_wrote_without_its_link_is_replaced() -> None:
+    model = ScriptedModel(
+        _call("ask", question="População de Campinas"),
+        AIMessage("Campinas tinha 1.139.047 pessoas.\n\n**Fonte:** IBGE, SIDRA tabela 4709"),
+    )
+
+    reply = await _say(model, "Campinas?")
+
+    assert reply == f"Campinas tinha 1.139.047 pessoas.\n\n{SOURCE}"
+
+
 async def test_a_number_no_tool_gave_is_written_again() -> None:
     model = ScriptedModel(
         _call("ask", question="População de Campinas em 2022"),
