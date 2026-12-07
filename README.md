@@ -1,8 +1,9 @@
 # br-stats-agent
 
 Answers questions in Portuguese about Brazilian official statistics (IBGE and
-Banco Central). An answer gives the number, its unit, period and place, the
-source table and a link, or says the data does not exist.
+Banco Central), in a conversation. An answer gives the number, its unit, period and
+place, the source table and a link, or says why the data does not exist and offers
+something close that does.
 
 I compute values, differences, rankings and accumulations in code. The model
 does no arithmetic.
@@ -25,6 +26,9 @@ uv run bsa db init          # applies the schema and creates the checkpoint tabl
 ## Run
 
 ```bash
+# Talk with the assistant: follow-ups, clarifications and what it covers
+uv run bsa chat
+
 # Ask the agent; --steps shows the route, the plan, its errors and the computed facts.
 # A municipality name found in several states makes it ask which one.
 uv run bsa ask "Qual era a taxa de desocupação em Pernambuco no 2º trimestre de 2025?" --steps
@@ -89,25 +93,40 @@ uv run bsa eval agreement benchmark/runs/<run>/labels.csv
 uv run bsa serve            # the web page at http://127.0.0.1:8000, docs at /docs
 ```
 
-The page at `/` sends a question, lists the agent's steps as they finish, shows the
-answer with its source link, and turns a clarification into one button per option.
+The page at `/` is a chat: each message lists the tools the assistant calls, then
+shows its reply with the source link.
 
-`POST /ask` streams server-sent events: one `step` event as each node of the agent
-finishes, then an `answer` event, or a `clarify` event with the options when a place
-name is ambiguous. Conversations are checkpointed in Postgres, so a `clarify` can be
-answered with `POST /resume` and the same `thread_id`, even after a restart.
+`POST /chat` streams server-sent events for one message of a conversation: a `step`
+event for each tool the assistant calls, then an `answer` event. The next message with
+the `thread_id` of the first answer continues the conversation, which is checkpointed
+in Postgres. A `thread_id` is 32 hex digits the server made; any other is rejected.
+
+```bash
+curl -N localhost:8000/chat -H 'content-type: application/json' \
+  -d '{"message": "Qual o PIB de Campinas em 2021?"}'
+# event: step      data: {"tool": "ask", "question": "Qual é o PIB de Campinas em 2021?"}
+# event: answer    data: {"thread_id": "9f1c...", "text": "O PIB de Campinas em 2021 foi de ..."}
+
+curl -N localhost:8000/chat -H 'content-type: application/json' \
+  -d '{"message": "e de Sorocaba?", "thread_id": "9f1c..."}'
+```
+
+`POST /ask` answers one question, outside a conversation. It streams one `step` event
+as each node of the agent finishes, then an `answer` event, or a `clarify` event with
+the options when a place name is ambiguous. A `clarify` is answered with `POST /resume`
+and the same `thread_id`, even after a restart.
 
 ```bash
 curl -N localhost:8000/ask -H 'content-type: application/json' \
-  -d '{"question": "Qual a população de Bom Jesus no Censo 2022?", "thread_id": "t1"}'
+  -d '{"question": "Qual a população de Bom Jesus no Censo 2022?"}'
 # event: step      data: {"node": "route", "destination": "ibge"}
 # ...
-# event: clarify   data: {"thread_id": "t1", "question": "Há mais de um município ...", "options": [...]}
+# event: clarify   data: {"thread_id": "4b2e...", "question": "Há mais de um município ...", "options": [...]}
 
 curl -N localhost:8000/resume -H 'content-type: application/json' \
-  -d '{"thread_id": "t1", "choice": "Bom Jesus (RS)"}'
+  -d '{"thread_id": "4b2e...", "choice": "Bom Jesus (RS)"}'
 # ...
-# event: answer    data: {"thread_id": "t1", "behavior": "answer", "text": "...", "source": "..."}
+# event: answer    data: {"thread_id": "4b2e...", "behavior": "answer", "text": "...", "source": "..."}
 ```
 
 The answer's text arrives whole, not token by token: the verifier checks its numbers
@@ -175,9 +194,13 @@ credentials need `xray:PutSpans`.
 
 `infra/` is the Terraform for one ECS Fargate task behind a load balancer, and RDS
 Postgres 17 with pgvector. CloudFront serves the page over HTTPS on a cloudfront.net
-address, and the load balancer accepts requests only from CloudFront. Both sit in the default VPC's public subnets, with no NAT
-gateway. RDS keeps the database password in Secrets Manager, and the task reads it
-from there. The task's role can call Bedrock and send traces to X-Ray.
+address, with HSTS and the other security headers. The load balancer accepts requests
+only from CloudFront and only with a secret header this distribution adds, so no other
+distribution can reach it without the WAF. Between CloudFront and the load balancer
+the traffic is HTTP: HTTPS there needs a domain of our own for the certificate. Both
+sit in the default VPC's public subnets, with no NAT gateway. RDS encrypts its storage
+and keeps the database password in Secrets Manager, and the task reads it from there
+and connects over TLS. The task's role can call Bedrock and send traces to X-Ray.
 
 ```bash
 cd infra
@@ -194,9 +217,8 @@ terraform apply
 written with ids as GitHub puts it in the workflow's token, and only from `main`.
 `alert_email` gets an AWS Budgets alert when the month's spend, actual or forecast,
 passes `monthly_budget_usd` (20 by default). A WAF on CloudFront answers 429 to an IP
-that sends more than `questions_per_5_minutes` (20) requests to `/ask` and `/resume`
-in five minutes. Copy
-the local database into RDS from the Postgres container:
+that sends more than `questions_per_5_minutes` (20) requests to `/chat`, `/ask` and
+`/resume` in five minutes. Copy the local database into RDS from the Postgres container:
 
 ```bash
 SECRET=$(terraform output -raw db_secret_arn)
@@ -268,6 +290,13 @@ export BSA_DATABASE_URL=postgresql://bsa:bsa@localhost:5433/bsa
 uv run pytest
 ```
 
+Tests marked `live` hold scripted conversations with the real model, data and APIs,
+and run only when asked:
+
+```bash
+BSA_LIVE=1 uv run pytest tests/test_chat_live.py
+```
+
 API responses come from fixtures in `tests/fixtures`, recorded from the live
 APIs. To re-record them:
 
@@ -283,8 +312,10 @@ test.
 On a pull request that changes the agent, the search or the scope, the Evaluation gate
 workflow runs the 40 questions of the CI set through the agent and comments the
 results and their cost on the pull request. It fails when numeric accuracy or correct
-refusals fall more than 2 points below `benchmark/ci-baseline.json`. Pull requests
-from forks are skipped, as they get no AWS role.
+refusals fall more than 2 points below `benchmark/ci-baseline.json`. The comment names
+each question that went from right to wrong, or back, with its reply, and the run's
+results are kept as the `eval-gate-results` artifact. Pull requests from forks are
+skipped, as they get no AWS role.
 
 The runner's database starts empty, so the workflow restores a dump of the catalogue
 and the search index from a private bucket. After `terraform apply`, upload the dump
@@ -335,6 +366,7 @@ src/br_stats_agent/
     verify.py        checks every number in an answer against the data
     format.py        numbers in Brazilian style
     graph.py         the LangGraph graph and its prompts
+    chat.py          the conversation graph, which calls the agent as a tool
     system.py        the agent as a harness system
   search/
     README.md        documents, search modes, discontinued tables

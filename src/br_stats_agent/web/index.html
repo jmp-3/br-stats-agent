@@ -112,15 +112,51 @@
   .note p:last-child { margin: 0; }
 
   /* Chat */
-  main { padding: 64px 48px; max-width: 760px; width: 100%; }
+  main {
+    padding: 48px 48px 0; max-width: 780px; width: 100%;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  .top { display: flex; align-items: baseline; gap: 16px; }
   h1 { font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; margin: 0 0 8px; }
-  .lead { color: var(--muted); margin: 0 0 28px; }
+  #new {
+    margin-left: auto; font: inherit; font-size: 0.85rem; cursor: pointer;
+    background: none; border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 12px; color: var(--muted);
+  }
+  #new:hover { color: var(--ink); border-color: var(--muted); }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+  #log { flex: 1; display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
+  .user {
+    align-self: flex-end; max-width: 80%;
+    background: var(--accent-soft); padding: 10px 16px; border-radius: 14px 14px 4px 14px;
+    white-space: pre-wrap; animation: in 0.2s ease-out;
+  }
+  .turn { align-self: stretch; }
+  .tools { list-style: none; margin: 0 0 8px; padding: 0; font-size: 0.84rem; color: var(--muted); }
+  .tools li { position: relative; padding: 0 0 4px 18px; animation: in 0.25s ease-out; }
+  .tools li::before {
+    content: ""; position: absolute; left: 2px; top: 8px;
+    width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.55;
+  }
+  .tools li.pending::before { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  @keyframes in { from { opacity: 0; transform: translateY(4px); } }
+  .answer {
+    white-space: pre-wrap; padding: 14px 18px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px 14px 14px 4px;
+    animation: in 0.3s ease-out;
+  }
+  .answer a { color: var(--accent); word-break: break-all; }
+  .error { color: #b3261e; margin: 0; }
   form {
+    position: sticky; bottom: 0; padding: 12px 0 24px; background: var(--bg);
+  }
+  .box {
     display: flex; gap: 8px; padding: 6px;
     background: var(--card); border: 1px solid var(--line); border-radius: 12px;
     box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.04);
   }
-  form:focus-within { border-color: var(--accent); }
+  .box:focus-within { border-color: var(--accent); }
   input {
     flex: 1; font: inherit; padding: 10px 12px;
     border: 0; background: transparent; color: inherit; outline: none;
@@ -131,55 +167,11 @@
   }
   @media (prefers-color-scheme: dark) { #send { color: #10241c; } }
   #send:disabled { opacity: 0.5; cursor: default; }
-  /* The agent's steps: a quiet vertical timeline, folded away once the answer arrives */
-  .process { margin-top: 28px; font-size: 0.85rem; color: var(--muted); }
-  .process summary { cursor: pointer; list-style: none; display: inline-flex; gap: 6px; }
-  .process summary::-webkit-details-marker { display: none; }
-  .process summary::before { content: "▸"; transition: transform 0.15s; }
-  .process[open] summary::before { transform: rotate(90deg); }
-  .process.running summary { cursor: default; }
-  .process.running summary::before { content: none; }
-  #steps { list-style: none; margin: 12px 0 0; padding: 0 0 0 4px; }
-  #steps li {
-    position: relative;
-    padding: 0 0 12px 22px;
-    animation: in 0.25s ease-out;
-  }
-  #steps li::before {
-    content: ""; position: absolute; left: 0; top: 7px;
-    width: 9px; height: 9px; border-radius: 50%;
-    background: var(--muted); opacity: 0.55;
-  }
-  #steps li::after {
-    content: ""; position: absolute; left: 4px; top: 16px; bottom: -7px;
-    width: 1px; background: var(--line);
-  }
-  #steps li:last-child { padding-bottom: 0; }
-  #steps li:last-child::after { content: none; }
-  #steps li.retry::before { background: none; border: 1.5px solid var(--muted); width: 6px; height: 6px; }
-  #steps li.pending::before { background: var(--accent); opacity: 1; animation: pulse 1.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: 0.25; } }
-  @keyframes in { from { opacity: 0; transform: translateY(4px); } }
-  #reply { margin-top: 18px; }
-  .answer {
-    white-space: pre-wrap; padding: 18px 20px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    animation: in 0.3s ease-out;
-  }
-  .answer a { color: var(--accent); word-break: break-all; }
-  .options { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
-  .options button {
-    font: inherit; font-size: 0.9rem; padding: 6px 14px; cursor: pointer;
-    background: var(--card); color: var(--accent);
-    border: 1px solid var(--accent); border-radius: 999px;
-  }
-  .options button:hover { background: var(--accent-soft); }
-  .error { color: #b3261e; }
 
   @media (max-width: 860px) {
     .layout { grid-template-columns: 1fr; }
     aside { position: static; height: auto; border-right: 0; border-top: 1px solid var(--line); order: 2; }
-    main { padding: 36px 20px; }
+    main { padding: 36px 20px 0; min-height: auto; }
   }
 </style>
 </head>
@@ -254,6 +246,8 @@
       <li>Uma comparação <span>entre dois lugares</span></li>
       <li>Uma variação <span>entre dois períodos</span></li>
       <li>O maior ou o menor <span>de um estado ou do país</span></li>
+      <li>Continue a conversa <span>“e em 2020?”, “e Sorocaba?”</span></li>
+      <li>Pergunte o que existe <span>“o que você tem sobre emprego?”</span></li>
     </ul>
 
     <div class="eyebrow">Outras fontes</div>
@@ -266,91 +260,109 @@
   </aside>
 
   <main>
-    <h1>Estatísticas do Brasil</h1>
-    <p class="lead">Pergunte em português. Cada número vem da fonte oficial, com o link para conferir.</p>
+    <div class="top">
+      <h1>Estatísticas do Brasil</h1>
+      <button id="new" type="button">Nova conversa</button>
+    </div>
+    <p class="lead">Converse em português. Cada número vem da fonte oficial, com o link para conferir.</p>
 
-    <form id="ask">
-      <input id="question" maxlength="500" autocomplete="off" required
-             placeholder="Qual a população de Salvador no Censo 2022?">
-      <button id="send">Perguntar</button>
+    <div id="log"></div>
+
+    <form id="chat">
+      <div class="box">
+        <input id="message" maxlength="500" autocomplete="off" required
+               placeholder="Qual a população de Salvador no Censo 2022?">
+        <button id="send">Enviar</button>
+      </div>
     </form>
-
-    <details class="process" id="process" hidden>
-      <summary id="process-title"></summary>
-      <ol id="steps"></ol>
-    </details>
-    <div id="reply"></div>
   </main>
 </div>
 
 <script>
-const STEPS = {
-  route: "Fonte identificada",
-  refuse: "Pergunta fora dos temas disponíveis",
-  search: "Tabelas localizadas",
-  plan: "Consulta preparada",
-  validate: "Consulta verificada",
-  resolve: "Local confirmado",
-  fetch: "Dados obtidos na fonte",
-  answer: "Resposta redigida",
-  verify: "Números conferidos com os dados",
+const TOOLS = {
+  ask: (args) => `Consultando a fonte: ${args.question}`,
+  choose: (args) => `Confirmando: ${args.choice}`,
+  search_tables: (args) => `Procurando tabelas sobre ${args.query}`,
+  describe_table: (args) => `Lendo a tabela ${args.table_id}`,
 };
 
-const form = document.getElementById("ask");
-const input = document.getElementById("question");
+const form = document.getElementById("chat");
+const input = document.getElementById("message");
 const send = document.getElementById("send");
-const steps = document.getElementById("steps");
-const process = document.getElementById("process");
-const processTitle = document.getElementById("process-title");
-let pending = null;
-let asked = false;
-const reply = document.getElementById("reply");
+const log = document.getElementById("log");
+let thread = null;
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  run("/ask", { question: input.value.trim() });
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  say(message);
+});
+
+document.getElementById("new").addEventListener("click", () => {
+  thread = null;
+  log.replaceChildren();
+  input.focus();
 });
 
 for (const example of document.querySelectorAll(".try")) {
   example.addEventListener("click", () => {
     input.value = example.textContent;
     form.requestSubmit();
-    window.scrollTo({ top: 0, behavior: "smooth" });
   });
 }
 
-async function run(path, body) {
+async function say(message) {
   send.disabled = true;
-  steps.replaceChildren();
-  reply.replaceChildren();
-  asked = false;
-  process.hidden = false;
-  process.open = true;
-  process.classList.add("running");
-  processTitle.textContent = "Buscando a resposta…";
-  pending = document.createElement("li");
+  const user = document.createElement("div");
+  user.className = "user";
+  user.textContent = message;
+  const turn = document.createElement("div");
+  turn.className = "turn";
+  const tools = document.createElement("ul");
+  tools.className = "tools";
+  const pending = document.createElement("li");
   pending.className = "pending";
-  pending.textContent = "Em andamento";
-  steps.append(pending);
+  pending.textContent = "Pensando…";
+  tools.append(pending);
+  turn.append(tools);
+  log.append(user, turn);
+  turn.scrollIntoView({ behavior: "smooth", block: "end" });
   try {
-    const response = await fetch(path, {
+    const response = await fetch("/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(thread ? { message, thread_id: thread } : { message }),
     });
-    if (!response.ok) throw new Error(response.status);
-    for await (const [kind, data] of events(response)) show(kind, data);
-  } catch {
-    showError("Não foi possível falar com o servidor.");
+    if (response.status === 429) {
+      throw new Error("Muitas perguntas seguidas. Espere alguns minutos e tente de novo.");
+    }
+    if (!response.ok) throw new Error("Não foi possível falar com o servidor.");
+    for await (const [kind, data] of events(response)) {
+      if (kind === "step") {
+        const item = document.createElement("li");
+        item.textContent = (TOOLS[data.tool] || (() => data.tool))(data);
+        tools.insertBefore(item, pending);
+      } else if (kind === "answer") {
+        thread = data.thread_id;
+        turn.append(answer(data.text));
+      } else if (kind === "error") {
+        throw new Error(data.text);
+      }
+    }
+  } catch (error) {
+    const text = error instanceof TypeError ? "Não foi possível falar com o servidor." : error.message;
+    const p = document.createElement("p");
+    p.className = "error";
+    p.textContent = text;
+    turn.append(p);
   } finally {
-    send.disabled = false;
     pending.remove();
-    const count = steps.children.length;
-    process.classList.remove("running");
-    process.open = false;
-    process.hidden = count === 0;
-    const label = asked ? "Etapas até aqui" : "Como chegamos a esta resposta";
-    processTitle.textContent = `${label} · ${count} ${count === 1 ? "etapa" : "etapas"}`;
+    if (!tools.children.length) tools.remove();
+    send.disabled = false;
+    input.focus();
+    turn.scrollIntoView({ behavior: "smooth", block: "end" });
   }
 }
 
@@ -376,33 +388,6 @@ async function* events(response) {
   }
 }
 
-function show(kind, data) {
-  if (kind === "step") {
-    const item = document.createElement("li");
-    const retry = data.errors && data.errors.length;
-    item.textContent = retry ? "Consulta ajustada para uma nova tentativa" : STEPS[data.node] || data.node;
-    if (retry) item.className = "retry";
-    steps.insertBefore(item, pending);
-  } else if (kind === "answer") {
-    reply.replaceChildren(answer(data.text));
-  } else if (kind === "clarify") {
-    asked = true;
-    const options = document.createElement("div");
-    options.className = "options";
-    for (const option of data.options) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = option;
-      button.addEventListener("click", () =>
-        run("/resume", { thread_id: data.thread_id, choice: option }));
-      options.append(button);
-    }
-    reply.replaceChildren(answer(data.question), options);
-  } else if (kind === "error") {
-    showError(data.text);
-  }
-}
-
 function answer(text) {
   // Built node by node, never as HTML: the text comes from a model.
   const box = document.createElement("div");
@@ -424,13 +409,6 @@ function answer(text) {
     }
   }
   return box;
-}
-
-function showError(text) {
-  const error = document.createElement("p");
-  error.className = "error";
-  error.textContent = text;
-  reply.replaceChildren(error);
 }
 </script>
 </body>

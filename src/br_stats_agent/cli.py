@@ -666,12 +666,31 @@ def ask(
     _run(run())
 
 
+@app.command("chat")
+def chat() -> None:
+    """Talk with the assistant: follow-ups, clarifications and what it can answer. An
+    empty line ends the conversation."""
+
+    async def run() -> None:
+        async with AgentSystem(get_settings()) as agent:
+            thread = uuid4().hex
+            while message := typer.prompt("você", default="", show_default=False).strip():
+                async for event in agent.chat(thread, message):
+                    if event.kind == "step":
+                        detail = ", ".join(f"{k}={v}" for k, v in event.data.items() if k != "tool")
+                        console.print(f"[dim]{event.data['tool']}: {detail}[/dim]")
+                    else:
+                        console.print(event.data["text"], markup=False)
+
+    _run(run())
+
+
 @app.command("serve")
 def serve(
     host: Annotated[str, typer.Option(help="Address to bind")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port to listen on")] = 8000,
 ) -> None:
-    """Serve the HTTP API: POST /ask and /resume stream server-sent events."""
+    """Serve the HTTP API: POST /chat, /ask and /resume stream server-sent events."""
     import uvicorn
 
     from br_stats_agent.api import create_app

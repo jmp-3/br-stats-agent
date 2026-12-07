@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
@@ -32,6 +32,8 @@ class Baseline:
     model: str
     numeric_accuracy: float
     correct_refusals: float
+    correct: list[str] = field(default_factory=list)
+    """The ids of the questions answered right, to name the ones that changed."""
 
     @classmethod
     def load(cls, path: Path) -> Baseline:
@@ -49,6 +51,7 @@ def baseline_of(results: Sequence[Result], model: str) -> Baseline:
         model=model,
         numeric_accuracy=round(numeric_accuracy(results) or 0.0, 4),
         correct_refusals=round(refusal_correctness(results) or 0.0, 4),
+        correct=sorted(r.id for r in results if r.correct),
     )
 
 
@@ -94,4 +97,27 @@ def check(
     ]
     if errors:
         lines += ["", f"{errors} question(s) raised an error."]
+    lines += _changed(results, baseline)
     return Verdict(not failed, "\n".join(lines) + "\n")
+
+
+def _changed(results: Sequence[Result], baseline: Baseline) -> list[str]:
+    """The questions right in the baseline and wrong now, and the other way round."""
+    if not baseline.correct:
+        return []
+    before = set(baseline.correct)
+    changed = [r for r in results if (r.id in before) != r.correct]
+    if not changed:
+        return []
+    rows = ["", "### Questions that changed", "", "| Question | Now | Reply |", "|---|---|---|"]
+    for r in sorted(changed, key=lambda r: r.correct):
+        reply = _cell(r.text or r.error or "")
+        rows.append(
+            f"| {r.id} {_cell(r.question)} | {'right' if r.correct else '**wrong**'} | {reply} |"
+        )
+    return rows
+
+
+def _cell(text: str, limit: int = 200) -> str:
+    text = " ".join(text.split()).replace("|", "\\|")
+    return text if len(text) <= limit else text[: limit - 1] + "…"

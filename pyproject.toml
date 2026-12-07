@@ -77,4 +77,5 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs a reachable Postgres (set BSA_DATABASE_URL); skipped otherwise",
+    "live: talks to Bedrock and the APIs; runs only with BSA_LIVE=1",
 ]

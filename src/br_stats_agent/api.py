@@ -1,4 +1,5 @@
-"""The HTTP API: a question in, the agent's steps and its answer out as server-sent events."""
+"""The HTTP API: a conversation message or a question in, the steps and the answer out as
+server-sent events."""
 
 from __future__ import annotations
 
@@ -28,16 +29,34 @@ class Agent(Protocol):
         self, thread_id: str, *, question: str | None = None, choice: str | None = None
     ) -> AsyncIterator[Event]: ...
 
+    def chat(self, thread_id: str, message: str) -> AsyncIterator[Event]: ...
+
+
+# A thread id is the server's: 32 random hex digits. One the client made up, as "t1",
+# could be another client's conversation.
+THREAD_ID = r"^[0-9a-f]{32}$"
+
 
 class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     thread_id: str | None = Field(
-        default=None, description="Omit to start a conversation; the reply gives one"
+        default=None,
+        pattern=THREAD_ID,
+        description="Omit to start a conversation; the reply gives one",
+    )
+
+
+class Chat(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
+    thread_id: str | None = Field(
+        default=None,
+        pattern=THREAD_ID,
+        description="Omit to start a conversation; the reply gives one",
     )
 
 
 class Resume(BaseModel):
-    thread_id: str
+    thread_id: str = Field(pattern=THREAD_ID)
     choice: str = Field(min_length=1, max_length=200, description="One of the options")
 
 
@@ -63,6 +82,15 @@ def create_app(agent: Callable[[], AbstractAsyncContextManager[Any]] = _durable_
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/chat", response_class=EventSourceResponse)
+    async def chat(body: Chat, request: Request) -> AsyncIterator[ServerSentEvent]:
+        """One message of a conversation: a `step` for each tool the assistant calls,
+        then its `answer`. Send the next message with the same thread_id."""
+        thread_id = body.thread_id or uuid4().hex
+        stream = request.app.state.agent.chat(thread_id, body.message)
+        async for event in _guarded(stream, thread_id):
+            yield event
 
     @app.post("/ask", response_class=EventSourceResponse)
     async def ask(body: Ask, request: Request) -> AsyncIterator[ServerSentEvent]:
