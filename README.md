@@ -8,6 +8,20 @@ something close that does.
 I compute values, differences, rankings and accumulations in code. The model
 does no arithmetic.
 
+https://github.com/user-attachments/assets/046cd198-f2a8-498c-93eb-5ead03335244
+
+```mermaid
+flowchart TD
+    user(["Question"]) --> api["CloudFront + WAF<br/>FastAPI on ECS Fargate"]
+    api --> chat["Chat agent<br/>LLM with tools"]
+    chat -- "ask / choose" --> workflow["LangGraph workflow<br/>route → search → plan<br/>validate → resolve → fetch<br/>answer → verify"]
+    chat -- "search tables" --> pg[("Postgres + pgvector<br/>hybrid search")]
+    workflow --> pg
+    workflow --> apis["IBGE SIDRA<br/>BCB SGS · Focus"]
+    workflow -.-> bedrock["Amazon Bedrock"]
+    chat -.-> bedrock
+```
+
 ## Setup
 
 Needs [uv](https://docs.astral.sh/uv/), Docker, and AWS credentials with Bedrock
@@ -31,7 +45,7 @@ uv run bsa chat
 
 # Ask the agent; --steps shows the route, the plan, its errors and the computed facts.
 # A municipality name found in several states makes it ask which one.
-uv run bsa ask "Qual era a taxa de desocupação em Pernambuco no 2º trimestre de 2025?" --steps
+uv run bsa ask "Quanto a produção de soja do Paraná mudou entre 2020 e 2023?" --steps
 
 # Population of Campinas in the 2022 Census
 uv run bsa values --table 4709 --level n6 --locations 3509502 --variables 93 --periods 2022
@@ -55,7 +69,7 @@ uv run bsa focus IPCA 2025-03-14
 uv run bsa ingest
 
 # Search the tables, series and Focus indicators: hybrid, vector or text
-uv run bsa search "taxa de desocupação em Pernambuco"
+uv run bsa search "produção de soja no Mato Grosso"
 uv run bsa search "dólar" --mode text
 uv run bsa search "produção física industrial" --all   # include discontinued tables
 
