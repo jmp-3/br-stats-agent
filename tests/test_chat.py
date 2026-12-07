@@ -23,7 +23,8 @@ from br_stats_agent.agent.verify import unsupported
 from br_stats_agent.evals.harness import Usage
 from br_stats_agent.search.hybrid import SearchHit
 
-CAMPINAS = "Campinas tinha 1.139.047 pessoas em 2022.\n\nFonte: IBGE, SIDRA tabela 4709"
+SOURCE = "Fonte: IBGE, SIDRA tabela 4709 (https://sidra.ibge.gov.br/tabela/4709)"
+CAMPINAS = f"Campinas tinha 1.139.047 pessoas em 2022.\n\n{SOURCE}"
 
 
 def _call(name: str, **args: Any) -> AIMessage:
@@ -105,6 +106,18 @@ async def test_a_number_from_ask_reaches_the_reply() -> None:
     assert '"behavior": "answer"' in str(tool_result.content)
 
 
+async def test_the_source_is_added_when_the_reply_leaves_its_link_out() -> None:
+    def model(reply: str) -> ScriptedModel:
+        return ScriptedModel(_call("ask", question="População de Campinas"), AIMessage(reply))
+
+    left_out = await _say(model("Campinas tinha 1.139.047 pessoas."), "Campinas?")
+    linked = "1.139.047 pessoas (https://sidra.ibge.gov.br/tabela/4709)."
+    kept = await _say(model(linked), "Campinas?")
+
+    assert left_out == f"Campinas tinha 1.139.047 pessoas.\n\n{SOURCE}"
+    assert kept == linked
+
+
 async def test_a_number_no_tool_gave_is_written_again() -> None:
     model = ScriptedModel(
         _call("ask", question="População de Campinas em 2022"),
@@ -114,7 +127,7 @@ async def test_a_number_no_tool_gave_is_written_again() -> None:
 
     reply = await _say(model, "quantas pessoas moram em Campinas?")
 
-    assert reply == "Campinas tinha 1.139.047 pessoas em 2022."
+    assert reply == f"Campinas tinha 1.139.047 pessoas em 2022.\n\n{SOURCE}"
     assert "numbers no tool returned: 2.5" in model.calls[2][0]
 
 
@@ -192,7 +205,7 @@ async def test_the_stream_has_a_step_for_each_tool_then_the_answer() -> None:
 
     assert events == [
         {"kind": "step", "tool": "ask", "question": "População de Campinas em 2022"},
-        {"kind": "answer", "thread_id": "t", "text": "Campinas tinha 1.139.047 pessoas em 2022."},
+        {"kind": "answer", "thread_id": "t", "text": CAMPINAS},
     ]
 
 
