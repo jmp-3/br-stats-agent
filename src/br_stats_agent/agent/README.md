@@ -165,15 +165,19 @@ flowchart LR
 
 The model turns a follow-up, such as "e em 2020?", into a complete question for `ask`.
 When `ask` refuses, the prompt has it say why and offer something close that exists,
-such as the state's figure for a municipality, or the latest period.
+such as the state's figure for a municipality, or the latest period. Anything else,
+including questions about the model behind it, gets a one-sentence decline with an
+example question.
 
 `check` holds the reply to the graph's rule: every number must appear in a tool result
 or in the user's messages, within 0.5%. Years and durations of up to 24 days, months or
 years are allowed. A reply that fails is written again once with the numbers listed; a
 second failure is replaced by the graph's verified answers of that turn, or by an
-apology when there are none. The messages are checkpointed like the graph's.
+apology when there are none. A reply that passes but leaves out the link of an answer
+it used gets that answer's `Fonte:` line appended. The messages are checkpointed like
+the graph's.
 
-The conversation has no benchmark. `tests/test_chat_live.py` runs ten scripted
+The conversation has no benchmark. `tests/test_chat_live.py` runs eleven scripted
 conversations against the real model and checks which tools each message calls.
 
 ## Results

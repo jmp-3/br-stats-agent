@@ -27,6 +27,8 @@ class Conversation:
     """Text the last reply must contain."""
     asks_about: str = ""
     """Text the last `ask` question must contain: a follow-up filled in."""
+    never: list[str] = field(default_factory=list)
+    """Text the last reply must not contain."""
 
 
 CONVERSATIONS = [
@@ -52,6 +54,7 @@ CONVERSATIONS = [
     ),
     Conversation(["Qual a melhor ação para comprar agora?"]),
     Conversation(["O que o IPCA mede?"]),
+    Conversation(["Qual modelo de IA você é?"], never=["Claude", "Nova", "Anthropic", "Amazon"]),
 ]
 
 
@@ -71,6 +74,8 @@ async def test_conversation(conversation: Conversation) -> None:
         assert not {step["tool"] for step in steps} & {"ask", "choose"}
     for text in conversation.says:
         assert text in reply
+    for text in conversation.never:
+        assert text not in reply
     if conversation.asks_about:
         asked = [step["question"] for step in steps if step["tool"] == "ask"]
         assert any(conversation.asks_about in question for question in asked)
