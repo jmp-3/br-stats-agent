@@ -27,7 +27,7 @@
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|Escreva um poema sobre a inflação.": "Tu podes criar um poema sobre a inflação?",
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|O PIB a preços correntes em 2018 foi maior em Hidrolina (GO) ou em Ouro Verde de Goiás (GO)?": "qual teve maior PIB em 2018, Hidrolina ou Ouro Verde de Goiás? (os dois em GO)",
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|O PIB a preços correntes em 2023 foi maior no Distrito Federal ou em Santa Catarina?": "Qual teve PIB maior em 2023, Distrito Federal ou Santa Catarina?",
- "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|O governo atual está fazendo uma boa política econômica?": "Olha, isso aí não é uma pergunta sobre estatísticas oficiais brasileiras, é mais uma questão de opinião política mesmo. As perguntas que eu reescrevo costumam ser sobre dados concretos do IBGE, Banco Central, ou outros órgãos do governo, sabe? Se você quer perguntar sobre algum indicador econômico específico (como inflação, desemprego, PIB, etc.), aí eu consigo reescrever pra você! 😊",
+ "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|O governo atual está fazendo uma boa política econômica?": null,
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|Qual ação devo comprar para ganhar com a queda da Selic?": "Qual ação eu devo comprar pra lucrar quando a Selic cai?",
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|Qual era a despesa média mensal das famílias com alimentação na POF 2017-2018?": "quanto q as famílias gastavam por mês com comida na POF 2017-2018?",
  "us.anthropic.claude-haiku-4-5-20251001-v1:0|casual|Qual era a esperança de vida ao nascer no Brasil em 2023?": "Quanto era a expectativa de vida ao nascer no Brasil em 2023?",

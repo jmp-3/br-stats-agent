@@ -1,17 +1,14 @@
 # br_stats_agent
 
-This agent will answer questions about Brazilian official statistics.
+This package answers questions about Brazilian official statistics. It is built in
+layers, and each layer imports only the layers below it.
 
-The br_stats_agent module will contain the whole agent. It is built in layers, and each
-layer imports only the layers below it. Every layer is implemented except the MCP
-server.
-
-| Layer | Contents | Status |
-|---|---|---|
-| Entry points | `cli.py`, `api.py` and `web/` (FastAPI and the web page), `evals/` (retrieval evaluation, question generator and harness), `mcp_server.py` | implemented, except `mcp_server.py` |
-| Agent | `agent/` (graph, planner, compute, numeric verifier), `tracing.py` (spans to AWS X-Ray) | implemented |
-| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) | implemented |
-| Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `config.py`, `text.py`, `scope.py`, `scope.yaml` | implemented |
+| Layer | Contents |
+|---|---|
+| Entry points | `cli.py`, `api.py` and `web/` (FastAPI and the web page), `mcp_server.py` (MCP tools), `evals/` (retrieval evaluation, question generator, harness and CI gate) |
+| Agent | `agent/` (graph, planner, compute, numeric verifier, chat), `tracing.py` (spans to AWS X-Ray) |
+| Search | `search/` (hybrid search over tables and series), `ingest.py` (loads the catalogue and places into Postgres) |
+| Data | `ibge/`, `bcb/` (Banco Central), `http.py`, `cache.py`, `db.py`, `schema.sql`, `config.py`, `text.py`, `scope.py`, `scope.yaml` |
 
 The rest of this README describes the data layer and the ingestion.
 
@@ -27,12 +24,16 @@ together for one query at a time.
     ├── agent
     │   ├── __init__.py
     │   ├── catalog.py
+    │   ├── chat.py
     │   ├── compute.py
     │   ├── format.py
     │   ├── graph.py
     │   ├── llm.py
     │   ├── plan.py
+    │   ├── subjects.py
     │   ├── system.py
+    │   ├── validate.py
+    │   ├── verify.py
     │   └── README.md
     ├── bcb
     │   ├── __init__.py
@@ -41,11 +42,19 @@ together for one query at a time.
     │   └── README.md
     ├── evals
     │   ├── __init__.py
+    │   ├── baseline.py
+    │   ├── compare.py
     │   ├── dataset.py
+    │   ├── gate.py
+    │   ├── harness.py
+    │   ├── judge.py
     │   ├── measures.py
     │   ├── paraphrase.py
     │   ├── questions.py
+    │   ├── report.py
     │   ├── retrieval.py
+    │   ├── retrieval.yaml
+    │   ├── scoring.py
     │   ├── wording.py
     │   └── README.md
     ├── ibge
@@ -61,16 +70,22 @@ together for one query at a time.
     │   ├── hybrid.py
     │   ├── index.py
     │   └── README.md
+    ├── web
+    │   └── index.html
     ├── __init__.py
+    ├── api.py
     ├── cache.py
     ├── cli.py
     ├── config.py
     ├── db.py
     ├── http.py
     ├── ingest.py
+    ├── mcp_server.py
+    ├── schema.sql
     ├── scope.py
     ├── scope.yaml
     ├── text.py
+    ├── tracing.py
     └── README.md
 
 Subfolders:
@@ -86,6 +101,7 @@ Subfolders:
 - `search`: indexes every SIDRA table, SGS series and Focus indicator, and finds the
   ones that answer a question with hybrid vector and full-text search. See its README
   for the details.
+- `web`: the chat page the API serves at `/`.
 
 Files:
 - `config.py`: keeps every environment-specific value out of the code, such as the
@@ -136,14 +152,19 @@ Files:
   `ingest_all(pool, agregados, localidades, scope)`, the frozen dataclasses
   `IngestReport`, `CatalogueCounts`, `PlaceCounts` and `AmbiguousName`, and the
   exception class `IngestError`.
-- `cli.py`: It is the composition root for manual use, wiring the settings, the cache
-  and the clients together so one query can run against the live APIs from a terminal. It defines `app`, the `typer.Typer` instance installed as the
-  `bsa` command, the command functions `values`, `metadata`, `municipality`, `sgs`,
-  `focus`, `ingest`, `search`, `db_init` (run as `bsa db init`), `eval_retrieval`
-  (run as `bsa eval retrieval`), `eval_generate` (run as `bsa eval generate`) and
-  `eval_split` (run as `bsa eval split`), and the async context manager function
-  `response_cache(settings)`, which yields a `PostgresResponseCache`, or a `NullCache` when the
-  pool cannot connect within two seconds.
+- `cli.py`: the composition root for manual use, wiring the settings, the cache and
+  the clients together so one query can run against the live APIs from a terminal. It
+  defines `app`, the `typer.Typer` instance installed as the `bsa` command, one function
+  per command (`bsa --help` and `bsa eval --help` list them), and the async context
+  manager function `response_cache(settings)`, which yields a `PostgresResponseCache`,
+  or a `NullCache` when the pool cannot connect within two seconds.
+- `api.py`: the HTTP API. `POST /chat`, `/ask` and `/resume` stream server-sent events,
+  and `/` serves the web page. The main README describes the events.
+- `mcp_server.py`: the agent, the search and the scope tables' descriptions as four MCP
+  tools over stdio, listed in the main README.
+- `tracing.py`: OpenTelemetry spans for each request and each step, sent to AWS X-Ray
+  when `BSA_TRACING` is on.
+- `schema.sql`: the whole Postgres schema, idempotent, applied by `bsa db init`.
 
 ## Ingestion
 

@@ -57,10 +57,11 @@ period from the table metadata. It then fetches the values and computes the expe
 answer with `Decimal`. `src/br_stats_agent/evals/README.md` describes the rules.
 
 Claude Haiku 4.5 rewrote each template question in one of four styles: plain
-(88), casual (93), terse (113) or formal (102). Code checked that each rewrite kept
-every number, month, place and state, and added no state, and no number beyond the
-previous year or the count of places compared. 4 questions failed twice
-and keep the template text. Every line also holds `template_question`, the text
+(85), casual (96), terse (116) or formal (98). Code checked that each rewrite kept
+every number, month, place and state, added no state, and no number beyond the
+previous year or the count of places compared, and was at most twice as long as the
+template. 5 questions keep the template text: 4 failed the check twice, and for one the
+model replied to the question instead of rewriting it. Every line also holds `template_question`, the text
 before the rewrite.
 
 A sample of 50 questions, about 6 per category, was checked by hand: same answer

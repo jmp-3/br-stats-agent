@@ -1,7 +1,7 @@
 # evals
 
 This evals module measures the search against a fixed set of queries with known
-answers, generates the benchmark questions the agent will be scored on, and scores a
+answers, generates the benchmark questions the agent is scored on, and scores a
 system's replies to them, in code and with an LLM judge.
 
 `load_cases` reads `retrieval.yaml`, which ships with the package. `evaluate` sends each query through a
@@ -212,14 +212,15 @@ terse or formal. The template text fixes the style.
 - no state was added, so an ambiguous name stays ambiguous.
 - no number was added, except the year before one the template compares with "o ano
   anterior", and the count of places compared ("qual dos 2").
+- it is at most twice as long as the template, so a reply that is not a rewrite fails.
 
 A rewrite that fails is asked for once more, with the reason. If that fails too, the
 question keeps its template text. `template_question` always holds the template.
 Paraphrases are cached in `benchmark/questions/paraphrases.json`, so a rerun costs
 no request.
 
-The model is not the one the agent will use, so the agent is not scored on its own
-wording.
+The paraphrases were written before the model comparison, which later made Claude
+Haiku 4.5 the agent's model too.
 
 ## Development, test and CI sets
 

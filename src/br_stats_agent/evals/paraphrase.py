@@ -1,9 +1,10 @@
 """Rewrites template questions the way a person would ask them.
 
 An LLM writes each paraphrase, and code checks that it kept every number, month,
-place and state of the template and added no state or number. A paraphrase that fails the check
-is asked for once more, then the template is kept. Paraphrases are cached in a JSON
-file in the repository, so a rerun repeats them without a request.
+place and state of the template, added no state or number, and is at most twice as long.
+A paraphrase that fails the check is asked for once more, then the template is kept.
+Paraphrases are cached in a JSON file in the repository, so a rerun repeats them
+without a request.
 """
 
 from __future__ import annotations
@@ -93,6 +94,8 @@ def missing_terms(
         problems.append(f"added state {state}")
     for state in sorted(template_states - _states_in(paraphrase, states)):
         problems.append(f"state {state}")
+    if len(paraphrase) > 2 * len(template):
+        problems.append("more than twice as long as the question")
     return problems
 
 
