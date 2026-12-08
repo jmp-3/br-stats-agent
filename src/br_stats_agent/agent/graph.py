@@ -10,6 +10,7 @@ from __future__ import annotations
 import operator
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Annotated, Any, Literal, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -519,7 +520,8 @@ async def _fetch_sidra(deps: Deps, plan: QueryPlan, places: list[Place]) -> tupl
             continue
         place = BRAZIL if level == "n1" else by_code.get((level, where.code))
         label = period_name(period, frequency).removeprefix("o ")
-        points.append(Point(place, period, label, row.value, row.unit or ""))
+        value, unit = whole_units(row.value, row.unit or "")
+        points.append(Point(place, period, label, value, unit))
     if not points:
         asked = ", ".join(p.label for p in places) or plan.within or "Brasil"
         raise _NoData(
@@ -555,6 +557,20 @@ def _classifications(table: TableMetadata, plan: QueryPlan) -> dict[str, list[st
             raise _Stop("plan", f"Não sei qual categoria de {classification.name} usar.")
         category = whole[0].id
     return {str(classification.id): [str(category)]}
+
+
+# SIDRA counts these in thousands; answers give them whole: "72.946.910.000 reais".
+# "Milhões de Reais" stays, as its whole numbers are too long to read.
+_THOUSANDS = {
+    normalize("Mil Reais"): "reais",
+    normalize("Mil pessoas"): "pessoas",
+    normalize("Mil litros"): "litros",
+}
+
+
+def whole_units(value: Decimal, unit: str) -> tuple[Decimal, str]:
+    whole = _THOUSANDS.get(normalize(unit))
+    return (value * 1000, whole) if whole else (value, unit)
 
 
 async def _fetch_sgs(deps: Deps, plan: QueryPlan) -> tuple[list[Point], str]:
