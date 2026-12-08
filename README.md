@@ -15,6 +15,7 @@ that is gated on that benchmark.
   <video src="https://github.com/user-attachments/assets/75befcd0-bc32-4d8a-a442-aff6067a5eb1" width="600" controls></video>
 </div>
 
+# System Overview
 
 ```mermaid
 flowchart TD
