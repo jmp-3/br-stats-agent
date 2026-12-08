@@ -11,8 +11,7 @@ questions built from those APIs, the agent gets 80.7% of the numbers right with
 Claude Haiku 4.5, against 2.9% for a model answering on its own. Every pull request
 that is gated on that benchmark.
 
-
-https://github.com/user-attachments/assets/046cd198-f2a8-498c-93eb-5ead03335244
+https://github.com/user-attachments/assets/75befcd0-bc32-4d8a-a442-aff6067a5eb1
 
 ```mermaid
 flowchart TD
