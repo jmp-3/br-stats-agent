@@ -8,8 +8,8 @@ something close that does.
 Every number is fetched from the official APIs and computed in code, and a verifier
 rejects any reply with a number the data does not have. On a benchmark of 400
 questions built from those APIs, the agent gets 80.7% of the numbers right with
-Claude Haiku 4.5, against 2.9% for a model answering on its own. Every pull request
-that is gated on that benchmark.
+Claude Haiku 4.5, against 2.9% for a model answering on its own. A pull request that
+changes the agent or the search is gated on that benchmark.
 
 <div align="center">
   <video src="https://github.com/user-attachments/assets/75befcd0-bc32-4d8a-a442-aff6067a5eb1" width="600" controls></video>
@@ -437,6 +437,3 @@ infra/               Terraform: ECS Fargate, RDS, load balancer, CloudFront, dep
 .github/workflows/   checks on every push, the evaluation gate, and the deploy
 Dockerfile           the app image
 ```
-
-Everything is implemented except the MCP server, listed in
-`src/br_stats_agent/README.md`.

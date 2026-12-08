@@ -48,7 +48,7 @@ class Answer:
 
 
 class System(Protocol):
-    """Anything that answers a question: the baseline now, the agent later."""
+    """Anything that answers a question, such as the baseline or the agent."""
 
     name: str
 
