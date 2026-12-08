@@ -20,7 +20,7 @@ changes the agent or the search is gated on that benchmark.
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "16px"}, "flowchart": {"useMaxWidth": true, "padding": 15, "wrappingWidth": 280, "nodeSpacing": 35, "rankSpacing": 45}}}%%
 flowchart TD
-    user(["User"]) -- "<i>question</i>" --> api["CloudFront + WAF<br/>load balancer<br/>FastAPI on ECS Fargate"]
+    user(["User"]) -- "<i>question</i>" --> api["CloudFront + WAF FastAPI on ECS Fargate"]
     api -- "<i>question</i>" --> chat["Chat agent<br/>LLM with tools"]
     chat -- "<i>answer</i>" --> api
     api -- "<i>answer</i>" --> user
