@@ -21,7 +21,7 @@ flowchart TD
     user(["Question"]) --> api["CloudFront + WAF<br/>FastAPI on ECS Fargate"]
     api --> chat["Chat agent<br/>LLM with tools"]
     chat -- "ask / choose" --> workflow["LangGraph workflow<br/>route → search → plan<br/>validate → resolve → fetch<br/>answer → verify"]
-    chat -- "search tables" --> pg[("Postgres + pgvector<br/>hybrid search")]
+    chat -- "search_tables /<br/>describe_table" --> pg[("Postgres + pgvector<br/>hybrid search")]
     workflow --> pg
     workflow --> apis["IBGE SIDRA<br/>BCB SGS · Focus"]
     workflow -.-> bedrock["Amazon Bedrock"]
