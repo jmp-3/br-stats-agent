@@ -100,6 +100,8 @@ Nodes:
 - `fetch`: calls SIDRA, SGS or Olinda and computes the facts. A valid query that SIDRA
   has no value for, such as the population estimates for a census year, goes back to the
   planner like a validation error. The places the user already chose are kept.
+  Values SIDRA gives in thousands (mil reais, mil pessoas, mil litros) are multiplied
+  out, so an answer reads "72.946.910.000 reais".
 - `answer`: the model writes one to three sentences from the facts.
 - `verify`: every number in the answer must match a value or a computed fact within
   0.5%, or appear in the question or a period's name, and every fact must be stated. A

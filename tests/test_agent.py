@@ -21,6 +21,7 @@ from br_stats_agent.agent.graph import (
     build_graph,
     evidence,
     memory_checkpointer,
+    whole_units,
 )
 from br_stats_agent.agent.llm import InvalidOutput
 from br_stats_agent.agent.plan import QueryPlan, Route
@@ -202,8 +203,9 @@ class FakeSearcher:
 
 
 class FakeSidra:
-    def __init__(self) -> None:
+    def __init__(self, unit: str = "Pessoas") -> None:
         self.queries: list[SidraQuery] = []
+        self.unit = unit
 
     async def values(self, query: SidraQuery, *, use_cache: bool = True) -> list[SidraRow]:
         self.queries.append(query)
@@ -215,7 +217,7 @@ class FakeSidra:
                 value=POPULATION[code],
                 raw_value=str(POPULATION[code]),
                 missing_reason=None,
-                unit="Pessoas",
+                unit=self.unit,
                 dimensions=(
                     SidraDimension(label, code, code),
                     SidraDimension("Ano", "2022", "2022"),
@@ -564,3 +566,31 @@ async def test_no_plan_after_every_attempt_is_refused() -> None:
 
     assert state["behavior"] == "refuse"
     assert state["plan_attempts"] == 3
+
+
+@pytest.mark.parametrize(
+    ("unit", "value", "expected"),
+    [
+        ("Mil Reais", "72946910", ("72946910000", "reais")),
+        ("Mil pessoas", "8123", ("8123000", "pessoas")),
+        ("Mil litros", "2,5", ("2500", "litros")),
+        ("Milhões de Reais", "2900", ("2900", "Milhões de Reais")),
+        ("Pessoas", "12400", ("12400", "Pessoas")),
+    ],
+)
+def test_values_in_thousands_are_given_whole(
+    unit: str, value: str, expected: tuple[str, str]
+) -> None:
+    result = whole_units(Decimal(value.replace(",", ".")), unit)
+    assert result == (Decimal(expected[0]), expected[1])
+
+
+async def test_an_answer_in_thousands_of_reais_is_written_and_verified_in_reais() -> None:
+    llm = FakeLlm("ibge", _plan(["Bahia"], level="n3"))
+
+    state = await _graph(llm, FakeSidra("Mil Reais")).ainvoke(
+        {"question": "Valor da produção na Bahia", "usage": []}, THREAD
+    )
+
+    assert state["verification"] == "model"
+    assert "14.141.626.000 reais" in state["text"]

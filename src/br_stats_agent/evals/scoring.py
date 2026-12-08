@@ -54,6 +54,7 @@ UNIT_SCALES = {
     normalize("Mil Reais"): Decimal(1_000),
     normalize("Milhões de Reais"): Decimal(1_000_000),
     normalize("Mil Pessoas"): Decimal(1_000),
+    normalize("Mil litros"): Decimal(1_000),
 }
 
 SCALE_WORDS = {
