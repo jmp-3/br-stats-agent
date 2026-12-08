@@ -60,6 +60,15 @@ def test_an_added_number_is_caught() -> None:
     assert missing_terms(template, paraphrase, ["Pernambuco"], STATES) == ["added number 2019"]
 
 
+def test_a_reply_that_is_not_a_rewrite_is_caught() -> None:
+    template = "O governo atual está fazendo uma boa política econômica?"
+    reply = (
+        "Isso não é uma pergunta sobre estatísticas oficiais, é uma questão de opinião. "
+        "Se você quiser perguntar sobre um indicador, como a inflação, eu reescrevo."
+    )
+    assert missing_terms(template, reply, [], STATES) == ["more than twice as long as the question"]
+
+
 def test_the_previous_year_and_the_count_of_places_may_be_added() -> None:
     year_on_year = (
         "Qual era a variação do PIB em relação ao mesmo trimestre do ano anterior "
