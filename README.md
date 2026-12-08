@@ -18,15 +18,25 @@ changes the agent or the search is gated on that benchmark.
 # System Overview
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "26px"}, "flowchart": {"useMaxWidth": false, "padding": 30, "wrappingWidth": 320, "nodeSpacing": 100, "rankSpacing": 90}}}%%
 flowchart TD
-    user(["Question"]) --> api["CloudFront + WAF<br/>FastAPI on ECS Fargate"]
-    api --> chat["Chat agent<br/>LLM with tools"]
-    chat -- "ask / choose" --> workflow["LangGraph workflow<br/>route → search → plan<br/>validate → resolve → fetch<br/>answer → verify"]
-    chat -- "search_tables /<br/>describe_table" --> pg[("Postgres + pgvector<br/>hybrid search")]
+    user(["User"]) -- "<i>question</i>" --> api["CloudFront + WAF<br/>load balancer<br/>FastAPI on ECS Fargate"]
+    api -- "<i>question</i>" --> chat["Chat agent<br/>LLM with tools"]
+    chat -- "<i>answer</i>" --> api
+    api -- "<i>answer</i>" --> user
+    chat -- "<code>ask</code> / <code>choose</code>" --> workflow["LangGraph workflow<br/><code>route</code> → <code>search</code> → <code>plan</code><br/><code>validate</code> → <code>resolve</code> → <code>fetch</code><br/><code>answer</code> → <code>verify</code>"]
+    chat -- "<code>search_tables</code><br/><code>describe_table</code>" --> lookup["Hybrid search<br/>table metadata"]
+    workflow --> lookup
+    workflow -- "<code>fetch</code>" --> apis["IBGE SIDRA<br/>BCB SGS · Focus"]
+    lookup --> pg[("Postgres + pgvector<br/>catalogue · places<br/>search index · API cache<br/>conversations")]
     workflow --> pg
-    workflow --> apis["IBGE SIDRA<br/>BCB SGS · Focus"]
-    workflow -.-> bedrock["Amazon Bedrock"]
-    chat -.-> bedrock
+    subgraph bedrock["Amazon Bedrock"]
+        claude["Claude Haiku 4.5"]
+        titan["Titan Embeddings v2"]
+    end
+    chat -.-> claude
+    workflow -. "<code>route</code> · <code>plan</code> · <code>answer</code>" .-> claude
+    lookup -. "<i>query embedding</i>" .-> titan
 ```
 
 ## Setup
